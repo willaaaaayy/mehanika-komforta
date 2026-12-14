@@ -1,7 +1,7 @@
 import { api, bindLogout, requireOwner } from "./api.js";
-import { money, telHref } from "./format.js";
+import { money, ruDate, sectionName, spokenWhen, telHref } from "./format.js";
 import { toast } from "./ui.js";
-import { contractBlock, openContractUpload } from "./contract-upload.js";
+import { appendContractWorks, contractBlock, openContractUpload } from "./contract-upload.js";
 import { objectStatus } from "./object-status.js";
 
 const params = new URLSearchParams(location.search);
@@ -52,11 +52,13 @@ function renderOverview() {
   if (!client.sourceLeadId && !lead) {
     block.append(line("Заявка", "не привязана"));
     box.append(block);
+    appendClientWorks(box);
     return;
   }
   if (lead) {
     block.append(line("Имя", lead.name));
     block.append(line("Телефон", lead.phone));
+    if (sectionName(lead.section)) block.append(line("Раздел", sectionName(lead.section)));
     if (lead.estimate) {
       const estimate = lead.estimate;
       const text = estimate.low != null && estimate.high != null
@@ -87,6 +89,13 @@ function renderOverview() {
     block.append(link);
   }
   box.append(block);
+  appendClientWorks(box);
+}
+
+function appendClientWorks(box) {
+  (client.contracts || []).forEach(function (contract) {
+    appendContractWorks(box, contract);
+  });
 }
 
 async function loadPhotos() {
@@ -255,6 +264,8 @@ function renderList(panel, items, emptyText, line) {
 function paymentText(next) {
   if (!next) return "—";
   const amount = sumText(next.amount);
+  const when = ruDate(next.date || next.due);
+  if (when) return amount + ", " + when;
   if (next.date || next.due) return amount + ", " + (next.date || next.due);
   if (next.dueRule && next.dueRule.basis === "act") return amount + ", по акту";
   return amount;
@@ -299,7 +310,7 @@ function renderFinance() {
 
 function renderHistory() {
   renderList("panel-history", client.history, "Записей пока нет.", function (item) {
-    return line(item.at || "", item.text || "");
+    return line(spokenWhen(item.at) || "Запись", item.text || "");
   });
 }
 
@@ -404,7 +415,45 @@ async function load() {
 }
 
 document.getElementById("upload-contract").addEventListener("click", function () {
-  openContractUpload({ clientId: id, stay: true, onDone: function () { location.reload(); } });
+  openContractUpload({
+    clientId: id,
+    stay: true,
+    onDone: function () { location.href = "client.html?id=" + id + "&tab=contracts"; }
+  });
+});
+
+document.getElementById("price-export").addEventListener("click", async function () {
+  const button = document.getElementById("price-export");
+  button.disabled = true;
+  try {
+    const response = await api("/api/contracts/price?format=xlsx");
+    if (response.status === 401) {
+      location.replace("login.html");
+      return;
+    }
+    const type = response.headers.get("Content-Type") || "";
+    if (!response.ok || type.includes("json")) {
+      banner.hidden = false;
+      banner.textContent = "Общий прайс пока не собрался.";
+      return;
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const header = response.headers.get("Content-Disposition") || "";
+    const match = header.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+    link.href = url;
+    link.download = match ? decodeURIComponent(match[1] || match[2]) : "прайс-договоров.xlsx";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    banner.hidden = false;
+    banner.textContent = "Не удалось скачать общий прайс.";
+  } finally {
+    button.disabled = false;
+  }
 });
 
 document.getElementById("unconvert").addEventListener("click", async function () {

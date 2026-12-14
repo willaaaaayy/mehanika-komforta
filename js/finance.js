@@ -1,10 +1,12 @@
 import { api, bindLogout, requireOwner } from "./api.js";
-import { money } from "./format.js";
+import { contractLabel, money, ruDate, scheduleWhen } from "./format.js";
 import { setBusy } from "./ui.js";
 import { openContractUpload } from "./contract-upload.js";
 
 const params = new URLSearchParams(location.search);
 const tab = params.get("tab") || "";
+const KNOWN_TABS = new Set(["", "clients", "client", "expenses", "profit", "capital"]);
+const tabKnown = KNOWN_TABS.has(tab);
 const banner = document.getElementById("banner");
 const skeleton = document.getElementById("skeleton");
 const overview = document.getElementById("overview");
@@ -30,8 +32,6 @@ const emptyHint = "Загрузите договор или внесите пе�
 const limit = 20 * 1024 * 1024;
 
 const METRICS = [
-  ["receivable", "Нам должны", "clients"],
-  ["payable", "Мы должны", "expenses"],
   ["spent", "Потрачено", "expenses"],
   ["received", "Получено", "clients"],
   ["profit", "Прибыль", "profit"],
@@ -172,7 +172,7 @@ function renderCapital() {
   const months = report && Array.isArray(report.profitabilityMonths) ? report.profitabilityMonths : [];
   const knownMonths = months.filter(function (item) { return item && hasNumber(item.value); });
   monthsBox.replaceChildren();
-  if (!knownMonths.length) monthsBox.textContent = emptyHint;
+  if (!knownMonths.length) monthsBox.textContent = periodQuiet();
   else {
     const max = Math.max.apply(null, knownMonths.map(function (item) { return Math.abs(Number(item.value)); })) || 1;
     knownMonths.forEach(function (item) {
@@ -195,7 +195,7 @@ function renderCapital() {
   list.replaceChildren();
   if (!known.length) {
     const empty = document.createElement("p");
-    empty.textContent = emptyHint;
+    empty.textContent = periodQuiet();
     list.append(empty);
     return;
   }
@@ -246,6 +246,15 @@ function hasNumber(value) {
   return value != null && value !== "" && Number.isFinite(Number(value));
 }
 
+function periodQuiet() {
+  const totals = report && report.totals ? report.totals : {};
+  const keys = ["receivable", "payable", "spent", "received", "profit", "invested"];
+  const known = keys.some(function (key) { return hasNumber(totals[key]); });
+  const people = report && Array.isArray(report.clients) && report.clients.length;
+  if (known || people) return "За этот период движений нет.";
+  return emptyHint;
+}
+
 function renderOwed() {
   const totals = report && report.totals ? report.totals : {};
   const box = document.getElementById("owed");
@@ -269,7 +278,7 @@ function renderWeeks() {
   box.replaceChildren();
   const rows = weeks.filter(function (item) { return item && (hasNumber(item.in) || hasNumber(item.out)); });
   if (!rows.length) {
-    box.textContent = emptyHint;
+    box.textContent = periodQuiet();
     return;
   }
   const max = Math.max.apply(null, rows.map(function (item) {
@@ -304,7 +313,7 @@ function renderMonths() {
   box.replaceChildren();
   const rows = months.filter(function (item) { return item && hasNumber(item.profit); });
   if (!rows.length) {
-    box.textContent = emptyHint;
+    box.textContent = periodQuiet();
     return;
   }
   const max = Math.max.apply(null, rows.map(function (item) { return Math.abs(Number(item.profit)); })) || 1;
@@ -330,7 +339,7 @@ function renderProfit() {
   const known = rows.filter(function (item) { return item && hasNumber(item.amount); });
   box.replaceChildren();
   if (!known.length) {
-    box.textContent = emptyHint;
+    box.textContent = periodQuiet();
     return;
   }
   known.forEach(function (item) {
@@ -361,16 +370,13 @@ function renderProfit() {
 function scheduleLine(row) {
   const item = document.createElement("li");
   const title = document.createElement("span");
-  title.textContent = (row.title || "Платёж") + " · " + sumText(row.amount);
+  title.textContent = (row.title || "Платёж") + " · " + sumText(row.amount) + " · " + scheduleWhen(row);
   item.append(title);
-  if (row.due) item.append(document.createTextNode(" · " + row.due));
   if (row.status === "overdue" || row.overdueDays) {
     const late = document.createElement("span");
     late.className = "late";
     late.textContent = row.overdueDays ? " просрочено на " + row.overdueDays + " дн." : " просрочено";
     item.append(late);
-  } else if (row.status === "paid") {
-    item.append(document.createTextNode(" · оплачено"));
   }
   if (row.id) {
     const paid = row.payment || {};
@@ -405,13 +411,19 @@ function scheduleLine(row) {
 }
 
 function worksLine(work) {
-  if (!work || (!hasNumber(work.clientPrice) && !hasNumber(work.cost) && !hasNumber(work.margin))) return null;
+  if (!work) return null;
+  const price = work.price != null && work.price !== "" ? work.price : work.clientPrice;
+  const hasPrice = hasNumber(price);
+  if (!hasPrice && !hasNumber(work.cost) && !hasNumber(work.margin) && !String(work.title || "").trim() && !hasNumber(work.quantity)) return null;
   const row = document.createElement("p");
   row.className = "work-line";
-  row.textContent = (work.teaching ? "Учебные ставки. " : "") + (work.title || "Работа")
-    + " · клиенту " + sumText(work.clientPrice)
-    + " · себестоимость " + sumText(work.cost)
-    + (hasNumber(work.margin) ? " · маржа " + sumText(work.margin) : "");
+  let text = (work.teaching ? "Учебные ставки. " : "") + (work.title || "Работа");
+  if (work.unit) text += " · " + work.unit;
+  if (hasNumber(work.quantity)) text += " · " + String(work.quantity).replace(".", ",");
+  text += " · цена " + (hasPrice ? sumText(price) : "—");
+  if (hasNumber(work.cost)) text += " · себестоимость " + sumText(work.cost);
+  if (hasNumber(work.margin)) text += " · маржа " + sumText(work.margin);
+  row.textContent = text;
   return row;
 }
 
@@ -451,14 +463,13 @@ function renderClients() {
     if (person.nextPayment) {
       const next = document.createElement("p");
       next.textContent = "Ближайший платёж: " + sumText(person.nextPayment.amount)
-        + (person.nextPayment.date ? ", " + person.nextPayment.date : "");
+        + (person.nextPayment.date ? ", " + (ruDate(person.nextPayment.date) || person.nextPayment.date) : "");
       article.append(next);
     }
     (person.items || []).forEach(function (contract) {
       const block = document.createElement("div");
       const name = document.createElement("h3");
-      name.textContent = (contract.number ? "Договор " + contract.number : "Договор")
-        + (contract.object ? " · " + contract.object : "");
+      name.textContent = contractLabel(contract);
       block.append(name);
       const list = document.createElement("ul");
       list.className = "schedule";
@@ -478,12 +489,23 @@ function renderClients() {
 }
 
 function showTab() {
-  const clientView = tab === "client" || tab === "clients";
-  overview.hidden = clientView || tab === "expenses" || tab === "profit" || tab === "capital";
-  customers.hidden = !clientView;
   const expensesTab = document.getElementById("expenses-tab");
   const profitTab = document.getElementById("profit-tab");
   const capitalTab = document.getElementById("capital-tab");
+  if (!tabKnown) {
+    overview.hidden = true;
+    customers.hidden = true;
+    if (expensesTab) expensesTab.hidden = true;
+    if (profitTab) profitTab.hidden = true;
+    if (capitalTab) capitalTab.hidden = true;
+    document.querySelectorAll("#tabs a").forEach(function (link) {
+      link.removeAttribute("aria-current");
+    });
+    return;
+  }
+  const clientView = tab === "client" || tab === "clients";
+  overview.hidden = clientView || tab === "expenses" || tab === "profit" || tab === "capital";
+  customers.hidden = !clientView;
   if (expensesTab) expensesTab.hidden = tab !== "expenses";
   if (profitTab) profitTab.hidden = tab !== "profit";
   if (capitalTab) capitalTab.hidden = tab !== "capital";
@@ -548,6 +570,7 @@ async function load() {
     renderExpenses();
     renderClients();
     showTab();
+    if (!tabKnown) showBanner("Такой вкладки нет.");
   } catch {
     skeleton.hidden = true;
     showBanner("Нет сети.");
@@ -852,7 +875,7 @@ function renderExpenses() {
       : rows;
     box.replaceChildren();
     if (!list.length) {
-      box.textContent = emptyHint;
+      box.textContent = periodQuiet();
       return;
     }
     list.forEach(function (item) { box.append(expenseLine(item)); });

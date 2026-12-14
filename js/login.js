@@ -42,7 +42,7 @@ form.addEventListener("submit", async function (event) {
       return;
     }
     note.hidden = false;
-    note.textContent = "Неверный логин или пароль.";
+    note.textContent = "Неверный пароль.";
     password.focus();
   } catch {
     note.hidden = false;

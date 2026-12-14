@@ -37,7 +37,87 @@ export function money(value) {
   if (value == null || value === "") return "";
   const number = Number(value);
   if (!Number.isFinite(number)) return String(value);
-  return new Intl.NumberFormat("ru-RU").format(Math.round(number)).replace(/[\u00a0\u202f]/g, " ") + " ₽";
+  return new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(number).replace(/[\u00a0\u202f]/g, " ") + " ₽";
+}
+
+const SECTIONS = {
+  finish: "Отделка",
+  eng: "Инженерия",
+  both: "Отделка и инженерия",
+  complex: "Сложная система"
+};
+
+export function sectionName(value) {
+  if (value == null) return "";
+  const text = String(value).trim();
+  if (!text) return "";
+  return SECTIONS[text] || text;
+}
+
+export function spokenWhen(value) {
+  if (value == null || value === "") return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const zone = { timeZone: "Europe/Saratov" };
+  const day = new Intl.DateTimeFormat("ru-RU", { ...zone, day: "numeric", month: "long", year: "numeric" }).format(date);
+  const time = new Intl.DateTimeFormat("ru-RU", { ...zone, hour: "2-digit", minute: "2-digit" }).format(date);
+  return day + ", " + time;
+}
+
+export function ruDate(value) {
+  if (value == null || value === "") return "";
+  const text = String(value).trim();
+  if (text.includes("T")) return spokenWhen(text);
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return "";
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "long",
+    year: "numeric"
+  }).format(date);
+}
+
+export function contractLabel(contract) {
+  if (!contract) return "Договор";
+  const number = String(contract.number || "").trim();
+  const subject = String(contract.subject || "").trim();
+  const address = typeof contract.object === "string"
+    ? contract.object.trim()
+    : String((contract.object && contract.object.address) || contract.objectAddress || "").trim();
+  const work = Array.isArray(contract.works) && contract.works[0]
+    ? String(contract.works[0].title || "").trim()
+    : "";
+  let name = subject || work;
+  if (name.length > 80) name = name.slice(0, 79).trim() + "…";
+  const parts = [];
+  if (name) parts.push(name);
+  if (address && address !== name) parts.push(address);
+  if (number) parts.push("№ " + number);
+  return parts.length ? parts.join(" · ") : "Договор";
+}
+
+export function scheduleWhen(row) {
+  if (!row) return "дата не указана";
+  const paid = row.paidOn || row.paidAt || (row.payment && (row.payment.date || row.payment.paidOn));
+  if (paid) {
+    const text = ruDate(paid);
+    return text ? "оплачено " + text : "оплачено";
+  }
+  if (row.status === "paid") return "оплачено";
+  if (row.due) {
+    const text = ruDate(row.due);
+    return text ? "срок " + text : "срок " + String(row.due);
+  }
+  const rule = row.dueRule;
+  if (rule && rule.basis === "act") {
+    return rule.businessDays ? "по акту, " + rule.businessDays + " банк. дн." : "по акту";
+  }
+  return "дата не указана";
 }
 
 export function yearsLabel(value) {

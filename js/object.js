@@ -1,5 +1,5 @@
 import { api, bindLogout, requireOwner } from "./api.js";
-import { money } from "./format.js";
+import { contractLabel, money, scheduleWhen } from "./format.js";
 import { contractBlock } from "./contract-upload.js";
 import { OBJECT_STATUSES, objectStatus } from "./object-status.js";
 import { renderPriceVersions } from "./price-versions.js";
@@ -101,9 +101,8 @@ function render() {
     (contract.schedule || []).forEach(function (row) {
       any = true;
       const line = document.createElement("p");
-      const when = row.due || (row.dueRule && row.dueRule.basis === "act" ? "по акту" : "—");
-      line.textContent = (contract.number ? contract.number + " · " : "") + (row.title || "Платёж")
-        + " · " + sumText(row.amount) + " · " + when;
+      line.textContent = contractLabel(contract) + " · " + (row.title || "Платёж")
+        + " · " + sumText(row.amount) + " · " + scheduleWhen(row);
       payments.append(line);
     });
     (contract.addenda || []).forEach(function (addendum) {

@@ -735,7 +735,7 @@ dialog::backdrop {
 
 .formats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
   gap: 8px;
   margin: 12px 0;
   padding: 0;
@@ -747,6 +747,8 @@ dialog::backdrop {
   min-height: 64px;
   flex-direction: column;
   gap: 2px;
+  white-space: normal;
+  text-align: center;
 }
 
 .formats small {
@@ -902,17 +904,12 @@ dialog::backdrop {
 }
 
 @media (max-width: 599px) {
-  #create-open {
-    position: fixed;
-    right: 16px;
-    bottom: 16px;
-    z-index: 12;
-    min-width: 8.5rem;
-    box-shadow: var(--shadow);
+  .page-actions {
+    width: 100%;
   }
 
   body.has-create {
-    padding-bottom: 96px;
+    padding-bottom: 24px;
   }
 
   table.leads thead {
@@ -1252,7 +1249,8 @@ dialog.dialog-wide { width: min(64rem, calc(100% - 24px)); }
   }
 }
 
-.schedule-edit {
+.schedule-edit,
+.work-edit {
   display: grid;
   gap: 8px;
   margin: 8px 0;
@@ -1261,6 +1259,7 @@ dialog.dialog-wide { width: min(64rem, calc(100% - 24px)); }
 @media (min-width: 600px) {
   .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .schedule-edit { grid-template-columns: 1.4fr 0.8fr 0.9fr 0.9fr; }
+  .work-edit { grid-template-columns: 1.4fr 0.6fr 0.7fr 0.8fr; }
 }
 
 @media (forced-colors: active) {

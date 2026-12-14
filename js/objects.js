@@ -51,8 +51,27 @@ async function load() {
   objects.forEach(function (object) { grid.append(tile(object)); });
 }
 
-document.getElementById("create-open").addEventListener("click", function () {
-  if (params.get("client")) document.getElementById("client-id").value = params.get("client");
+async function fillClients() {
+  const select = document.getElementById("client-id");
+  const picked = params.get("client") || select.value || "";
+  const response = await api("/api/clients?status=all");
+  if (!response.ok) {
+    select.replaceChildren(new Option("Список клиентов не открылся", ""));
+    return;
+  }
+  const body = await response.json();
+  const people = Array.isArray(body) ? body : (body.clients || []);
+  select.replaceChildren(new Option("Выберите клиента", ""));
+  people.forEach(function (person) {
+    select.append(new Option(person.name || ("Клиент " + person.id), String(person.id)));
+  });
+  if (picked && [...select.options].some(function (option) { return option.value === String(picked); })) {
+    select.value = String(picked);
+  }
+}
+
+document.getElementById("create-open").addEventListener("click", async function () {
+  await fillClients();
   document.getElementById("create").showModal();
 });
 document.getElementById("create-close").addEventListener("click", function () {
@@ -61,10 +80,16 @@ document.getElementById("create-close").addEventListener("click", function () {
 document.getElementById("create-form").addEventListener("submit", async function (event) {
   event.preventDefault();
   const status = document.getElementById("create-status");
+  const clientId = Number(document.getElementById("client-id").value);
+  if (!Number.isInteger(clientId) || clientId <= 0) {
+    status.hidden = false;
+    status.textContent = "Выберите клиента.";
+    return;
+  }
   const response = await api("/api/objects", {
     method: "POST",
     body: JSON.stringify({
-      clientId: Number(document.getElementById("client-id").value),
+      clientId: clientId,
       address: document.getElementById("address").value.trim(),
       type: document.getElementById("kind").value.trim(),
       area: document.getElementById("area").value.trim() || null,
