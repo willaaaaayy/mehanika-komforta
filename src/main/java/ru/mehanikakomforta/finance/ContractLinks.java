@@ -34,6 +34,7 @@ public class ContractLinks implements ApplicationRunner {
     private final LeadRepository leads;
     private final CrmProperties properties;
     private final ClientFields cardFields;
+    private final ContractWorks works;
 
     public ContractLinks(
             ContractRepository contracts,
@@ -42,7 +43,8 @@ public class ContractLinks implements ApplicationRunner {
             ClientEventRepository events,
             LeadRepository leads,
             CrmProperties properties,
-            ClientFields cardFields
+            ClientFields cardFields,
+            ContractWorks works
     ) {
         this.contracts = contracts;
         this.objects = objects;
@@ -51,6 +53,7 @@ public class ContractLinks implements ApplicationRunner {
         this.leads = leads;
         this.properties = properties;
         this.cardFields = cardFields;
+        this.works = works;
     }
 
     @Override
@@ -210,7 +213,7 @@ public class ContractLinks implements ApplicationRunner {
         return new Money(rows.size(), amount, paid, due, overdue.signum() == 0 ? BigDecimal.ZERO : overdue, next);
     }
 
-    private static Card card(ContractEntity contract) {
+    private Card card(ContractEntity contract) {
         List<Step> steps = new ArrayList<>();
         for (ScheduleEntity step : contract.getSchedule()) {
             Rule rule = step.getDueBasis() == null ? null : new Rule(step.getDueBasis(), step.getDueDays());
@@ -222,7 +225,8 @@ public class ContractLinks implements ApplicationRunner {
                 contract.getAmount(),
                 new Party(contract.getClientName(), contract.getClientInn()),
                 new Place(contract.getObjectAddress()),
-                steps
+                steps,
+                works.of(contract.getId())
         );
     }
 
@@ -255,7 +259,7 @@ public class ContractLinks implements ApplicationRunner {
     public record Next(BigDecimal amount, LocalDate date) {
     }
 
-    public record Card(Long id, String number, BigDecimal amount, Party client, Place object, List<Step> schedule) {
+    public record Card(Long id, String number, BigDecimal amount, Party client, Place object, List<Step> schedule, List<ContractWorks.Line> works) {
     }
 
     public record Party(String name, String inn) {

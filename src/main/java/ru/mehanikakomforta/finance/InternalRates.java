@@ -42,21 +42,25 @@ public class InternalRates implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (rates.count() > 0) {
-            return;
+        if (rates.count() == 0) {
+            seed();
         }
+        freezeMissing();
+    }
+
+    private void seed() {
         JsonNode works = prices.document().path("works");
         boolean teaching = prices.document().path("teaching").asBoolean(true);
         LocalDate from = LocalDate.of(2020, 1, 1);
         works.propertyNames().forEach(workId -> {
             JsonNode work = works.get(workId);
-            BigDecimal standard = price(work, "standard");
+            BigDecimal standard = gradePrice(work, "standard");
             BigDecimal share = work.path("laborShare").isNumber()
                     ? work.path("laborShare").decimalValue()
                     : new BigDecimal("0.5");
             BigDecimal labor = standard == null ? null : standard.multiply(share).setScale(0, RoundingMode.HALF_UP);
             BigDecimal material = standard == null ? null : standard.multiply(MATERIAL_SHARE).setScale(0, RoundingMode.HALF_UP);
-            rates.save(new InternalRateEntity(
+            InternalRateEntity rate = new InternalRateEntity(
                     workId,
                     work.path("title").asString(workId),
                     work.path("unit").asString("м²"),
@@ -64,7 +68,9 @@ public class InternalRates implements ApplicationRunner {
                     material,
                     from,
                     teaching
-            ));
+            );
+            capture(rate);
+            rates.save(rate);
         });
     }
 
@@ -94,8 +100,9 @@ public class InternalRates implements ApplicationRunner {
                 ? (previous == null ? "м²" : previous.getUnit())
                 : unit.trim();
         boolean teaching = prices.document().path("teaching").asBoolean(true);
-        InternalRateEntity saved = rates.save(new InternalRateEntity(workId, keptTitle, keptUnit, labor, material, validFrom, teaching));
-        return view(saved, "standard", validFrom);
+        InternalRateEntity rate = new InternalRateEntity(workId, keptTitle, keptUnit, labor, material, validFrom, teaching);
+        capture(rate);
+        return view(rates.save(rate), "standard", validFrom);
     }
 
     public ImportPreview preview(byte[] file) {
@@ -197,8 +204,23 @@ public class InternalRates implements ApplicationRunner {
         return current;
     }
 
+    private void freezeMissing() {
+        for (InternalRateEntity rate : rates.findAll()) {
+            if (rate.isClientPriceCaptured()) {
+                continue;
+            }
+            capture(rate);
+            rates.save(rate);
+        }
+    }
+
+    private void capture(InternalRateEntity rate) {
+        JsonNode work = prices.document().path("works").path(rate.getWorkId());
+        rate.captureClientPrices(gradePrice(work, "economy"), gradePrice(work, "standard"), gradePrice(work, "premium"));
+    }
+
     private RateView view(InternalRateEntity rate, String grade, LocalDate asOf) {
-        BigDecimal clientPrice = price(prices.document().path("works").path(rate.getWorkId()), grade);
+        BigDecimal clientPrice = plain(rate.clientPrice(grade));
         BigDecimal cost = null;
         if (rate.getLabor() != null || rate.getMaterial() != null) {
             cost = zero(rate.getLabor()).add(zero(rate.getMaterial()));
@@ -226,13 +248,17 @@ public class InternalRates implements ApplicationRunner {
         );
     }
 
-    private static BigDecimal price(JsonNode work, String grade) {
-        JsonNode prices = work.path("prices");
-        JsonNode chosen = prices.path(grade);
-        if (!chosen.isNumber()) {
-            chosen = prices.path("standard");
-        }
+    private static BigDecimal gradePrice(JsonNode work, String grade) {
+        JsonNode chosen = work.path("prices").path(grade);
         return chosen.isNumber() ? chosen.decimalValue() : null;
+    }
+
+    private static BigDecimal plain(BigDecimal value) {
+        if (value == null) {
+            return null;
+        }
+        BigDecimal plain = value.stripTrailingZeros();
+        return plain.scale() < 0 ? plain.setScale(0) : plain;
     }
 
     private static BigDecimal zero(BigDecimal value) {
