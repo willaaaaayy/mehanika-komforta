@@ -40,8 +40,15 @@ public final class ContractText {
     ) {
     }
 
+    public static String documentText(byte[] bytes) {
+        if (bytes == null) {
+            return null;
+        }
+        return isPdf(bytes) ? pdf(bytes) : text(bytes);
+    }
+
     public static Read read(byte[] bytes) {
-        String text = isPdf(bytes) ? pdf(bytes) : text(bytes);
+        String text = documentText(bytes);
         if (text == null || text.isBlank()) {
             return null;
         }

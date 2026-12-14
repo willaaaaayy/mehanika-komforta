@@ -32,6 +32,12 @@ public class ClientEventEntity {
     @Column(nullable = false, length = 32)
     private String action;
 
+    @Column(name = "was_text", length = 500)
+    private String wasText;
+
+    @Column(name = "became_text", length = 500)
+    private String becameText;
+
     protected ClientEventEntity() {
     }
 
@@ -44,10 +50,16 @@ public class ClientEventEntity {
     }
 
     public ClientEventEntity(Long clientId, Long leadId, Instant at, String actor, String action) {
+        this(clientId, leadId, at, actor, action, null, null);
+    }
+
+    public ClientEventEntity(Long clientId, Long leadId, Instant at, String actor, String action, String wasText, String becameText) {
         this.clientId = clientId;
         this.leadId = leadId;
         this.at = at;
         this.actor = actor;
         this.action = action;
+        this.wasText = wasText;
+        this.becameText = becameText;
     }
 }

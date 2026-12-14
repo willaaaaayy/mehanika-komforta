@@ -36,6 +36,7 @@ class ObjectController {
     private final ru.mehanikakomforta.leads.LeadRepository leads;
     private final PayrollService payroll;
     private final SupplierService suppliers;
+    private final PriceVersionRepository versions;
 
     ObjectController(
             WorkObjectRepository objects,
@@ -45,7 +46,8 @@ class ObjectController {
             InternalRates rates,
             ru.mehanikakomforta.leads.LeadRepository leads,
             PayrollService payroll,
-            SupplierService suppliers
+            SupplierService suppliers,
+            PriceVersionRepository versions
     ) {
         this.objects = objects;
         this.contracts = contracts;
@@ -55,6 +57,7 @@ class ObjectController {
         this.leads = leads;
         this.payroll = payroll;
         this.suppliers = suppliers;
+        this.versions = versions;
     }
 
     @GetMapping("/api/objects")
@@ -166,7 +169,8 @@ class ObjectController {
                         step.getAmount(),
                         step.getDueOn(),
                         step.getKind(),
-                        step.getDueBasis() == null ? null : new Rule(step.getDueBasis(), step.getDueDays())
+                        step.getDueBasis() == null ? null : new Rule(step.getDueBasis(), step.getDueDays()),
+                        step.getPaidOn()
                 ));
             }
             views.add(new ContractView(
@@ -176,7 +180,7 @@ class ObjectController {
                     new Party(contract.getClientName(), contract.getClientInn()),
                     new Place(contract.getObjectAddress()),
                     steps,
-                    List.of()
+                    addenda(contract.getObjectId())
             ));
         }
         ClientEntity client = clients.findById(object.getClientId()).orElse(null);
@@ -271,7 +275,21 @@ class ObjectController {
                 left = left.add(remainder);
             }
         }
-        return left;
+        return left.signum() == 0 ? null : left;
+    }
+
+    private List<Addendum> addenda(Long objectId) {
+        List<Addendum> body = new ArrayList<>();
+        if (objectId == null) {
+            return body;
+        }
+        for (PriceVersionEntity version : versions.findByObjectIdOrderByVersionNoDesc(objectId)) {
+            if (version.getAddendumNumber() == null || version.getAddendumNumber().isBlank()) {
+                continue;
+            }
+            body.add(new Addendum(version.getAddendumNumber(), version.getCreatedOn(), version.getAmount()));
+        }
+        return body;
     }
 
     private static BigDecimal area(JsonNode node) {
@@ -327,8 +345,11 @@ class ObjectController {
             Party client,
             Place object,
             List<Step> schedule,
-            List<Object> addenda
+            List<Addendum> addenda
     ) {
+    }
+
+    record Addendum(String number, java.time.LocalDate date, BigDecimal amount) {
     }
 
     record Party(String name, String inn) {
@@ -337,7 +358,7 @@ class ObjectController {
     record Place(String address) {
     }
 
-    record Step(Long id, String title, BigDecimal amount, java.time.LocalDate due, String kind, Rule dueRule) {
+    record Step(Long id, String title, BigDecimal amount, java.time.LocalDate due, String kind, Rule dueRule, java.time.LocalDate paidOn) {
     }
 
     record Rule(String basis, Integer businessDays) {

@@ -182,8 +182,9 @@ public class ClientController {
         }
         LeadEntity lead = found.get();
         Long clientId = lead.getClientId();
-        if (links.hasContract(clientId)) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("contracts"));
+        String block = links.unconvertBlock(clientId);
+        if (block != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError(block));
         }
         lead.clearConversion();
         leads.save(lead);

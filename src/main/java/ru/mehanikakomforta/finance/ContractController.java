@@ -1,7 +1,9 @@
 package ru.mehanikakomforta.finance;
 
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,14 +15,17 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import ru.mehanikakomforta.CrmProperties;
+import ru.mehanikakomforta.clients.ClientAccess;
 import ru.mehanikakomforta.leads.ApiError;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.WeekFields;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -31,6 +36,8 @@ import java.util.Map;
 @Transactional
 class ContractController {
 
+    private static final ZoneId SARATOV = ZoneId.of("Europe/Saratov");
+
     private final ContractRepository contracts;
     private final ScheduleRepository schedule;
     private final ContractLinks links;
@@ -38,6 +45,7 @@ class ContractController {
     private final InternalRates rates;
     private final ru.mehanikakomforta.leads.LeadRepository leads;
     private final CrmProperties properties;
+    private final ContractWorks works;
 
     ContractController(
             ContractRepository contracts,
@@ -46,7 +54,8 @@ class ContractController {
             FinanceService finances,
             InternalRates rates,
             ru.mehanikakomforta.leads.LeadRepository leads,
-            CrmProperties properties
+            CrmProperties properties,
+            ContractWorks works
     ) {
         this.contracts = contracts;
         this.schedule = schedule;
@@ -55,6 +64,24 @@ class ContractController {
         this.rates = rates;
         this.leads = leads;
         this.properties = properties;
+        this.works = works;
+    }
+
+    @GetMapping("/api/contracts/price")
+    ResponseEntity<?> priceBook(@RequestParam(defaultValue = "xlsx") String format) throws IOException {
+        if (!ClientAccess.signedIn()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
+        }
+        if (!ClientAccess.canReadClients()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
+        }
+        if (!"xlsx".equals(format)) {
+            return ResponseEntity.badRequest().body(new ApiError("format"));
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header("Content-Disposition", ContentDisposition.attachment().filename("прайс-договоров.xlsx", StandardCharsets.UTF_8).build().toString())
+                .body(works.workbook());
     }
 
     @GetMapping("/api/finance")
@@ -75,29 +102,37 @@ class ContractController {
             grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
         }
         List<FinanceView.ClientRow> clients = new ArrayList<>();
-        BigDecimal receivable = BigDecimal.ZERO;
-        BigDecimal received = BigDecimal.ZERO;
+        BigDecimal receivable = null;
+        BigDecimal received = null;
+        boolean accrual = "accrual".equals(mode);
         List<FinanceView.Attention> attention = new ArrayList<>();
         Map<String, BigDecimal> weeks = new LinkedHashMap<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(SARATOV);
         for (var entry : grouped.entrySet()) {
             BigDecimal amount = BigDecimal.ZERO;
-            BigDecimal paid = BigDecimal.ZERO;
+            BigDecimal paidAll = BigDecimal.ZERO;
+            BigDecimal invoiced = null;
             BigDecimal overdue = BigDecimal.ZERO;
             FinanceView.NextPayment next = null;
             List<FinanceView.Item> items = new ArrayList<>();
             for (ContractEntity contract : entry.getValue()) {
                 amount = amount.add(contract.getAmount());
+                if ("КС-2".equals(contract.getSubject()) && contract.getAmount() != null) {
+                    invoiced = invoiced == null ? contract.getAmount() : invoiced.add(contract.getAmount());
+                }
                 List<FinanceView.Step> steps = new ArrayList<>();
                 for (ScheduleEntity step : contract.getSchedule()) {
                     boolean isPaid = step.getPaidOn() != null;
                     boolean late = !isPaid && step.getDueOn() != null && step.getDueOn().isBefore(today);
-                    if (isPaid && inPeriod(step.getPaidOn(), from, to)) {
-                        paid = paid.add(step.getPaidAmount() == null ? step.getAmount() : step.getPaidAmount());
-                        received = received.add(step.getPaidAmount() == null ? step.getAmount() : step.getPaidAmount());
-                        String week = step.getPaidOn().get(WeekFields.ISO.weekBasedYear()) + "-W"
-                                + step.getPaidOn().get(WeekFields.ISO.weekOfWeekBasedYear());
-                        weeks.merge(week, step.getPaidAmount() == null ? step.getAmount() : step.getPaidAmount(), BigDecimal::add);
+                    BigDecimal stepPaid = step.getPaidAmount() == null ? step.getAmount() : step.getPaidAmount();
+                    if (isPaid) {
+                        paidAll = paidAll.add(stepPaid);
+                        if (inPeriod(step.getPaidOn(), from, to)) {
+                            received = received == null ? stepPaid : received.add(stepPaid);
+                            String week = step.getPaidOn().get(WeekFields.ISO.weekBasedYear()) + "-W"
+                                    + step.getPaidOn().get(WeekFields.ISO.weekOfWeekBasedYear());
+                            weeks.merge(week, stepPaid, BigDecimal::add);
+                        }
                     }
                     if (late) {
                         overdue = overdue.add(step.getAmount());
@@ -118,7 +153,8 @@ class ContractController {
                             step.getDueOn(),
                             step.getKind(),
                             isPaid ? "paid" : late ? "overdue" : "planned",
-                            late ? (int) (today.toEpochDay() - step.getDueOn().toEpochDay()) : null
+                            late ? (int) (today.toEpochDay() - step.getDueOn().toEpochDay()) : null,
+                            step.getPaidOn()
                     ));
                 }
                 items.add(new FinanceView.Item(
@@ -129,8 +165,16 @@ class ContractController {
                         workLines(contract)
                 ));
             }
-            BigDecimal due = amount.subtract(paid);
-            receivable = receivable.add(due.max(BigDecimal.ZERO));
+            BigDecimal basis = accrual ? invoiced : amount;
+            BigDecimal due = null;
+            if (basis != null) {
+                BigDecimal covered = accrual ? paidOnActs(entry.getValue()) : paidAll;
+                due = basis.subtract(covered);
+                if (due.signum() < 0) {
+                    due = BigDecimal.ZERO;
+                }
+                receivable = receivable == null ? due : receivable.add(due);
+            }
             ContractEntity first = entry.getValue().get(0);
             String shownId = first.getClientId() == null ? first.getClientName() : String.valueOf(first.getClientId());
             clients.add(new FinanceView.ClientRow(
@@ -138,10 +182,10 @@ class ContractController {
                     first.getClientName(),
                     entry.getValue().size(),
                     amount,
-                    null,
-                    paid,
-                    due.max(BigDecimal.ZERO),
-                    overdue.signum() == 0 ? BigDecimal.ZERO : overdue,
+                    invoiced,
+                    paidAll,
+                    due,
+                    overdue.signum() == 0 ? null : overdue,
                     next,
                     items
             ));
@@ -178,6 +222,10 @@ class ContractController {
             return ResponseEntity.badRequest().body(new ApiError("contract"));
         }
         byte[] bytes = file.getBytes();
+        String originalName = file.getOriginalFilename() == null ? "dogovor" : file.getOriginalFilename();
+        if (ActBook.xlsx(bytes)) {
+            return ks(originalName, bytes, clientId, leadId);
+        }
         if (!isPdf(bytes) && !isDocx(bytes)) {
             return ResponseEntity.badRequest().body(new ApiError("contract"));
         }
@@ -196,10 +244,14 @@ class ContractController {
             Files.write(Path.of(properties.contractDir(), base.getId() + "-addendum"), bytes);
             return ResponseEntity.ok(draft(base, read, true));
         }
-        if (contracts.findByNumber(read.number()).isPresent()) {
+        var existing = contracts.findByNumber(read.number());
+        if (existing.isPresent()) {
+            if (works.of(existing.get().getId()).isEmpty()) {
+                works.replace(existing.get().getId(), existing.get().getClientId(), priced(ActBook.pricedWorks(ContractText.documentText(bytes))), originalName);
+            }
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
         }
-        String original = file.getOriginalFilename() == null ? "dogovor" : file.getOriginalFilename();
+        String original = originalName;
         ContractEntity contract = new ContractEntity(Instant.now(), read.number(), original);
         contract.fill(read.number(), read.client(), read.inn(), read.objectAddress(), read.amount(), false);
         contract.details(null, read.subject(), read.vat(), read.kpp(), read.ogrn(), read.clientAddress(), read.signatory());
@@ -208,7 +260,55 @@ class ContractController {
         ContractEntity saved = contracts.save(contract);
         Files.createDirectories(Path.of(properties.contractDir()));
         Files.write(Path.of(properties.contractDir(), String.valueOf(saved.getId())), bytes);
+        works.replace(saved.getId(), null, priced(ActBook.pricedWorks(ContractText.documentText(bytes))), original);
         return ResponseEntity.status(HttpStatus.CREATED).body(draft(saved, read, false));
+    }
+
+    private ResponseEntity<?> ks(String original, byte[] bytes, Long clientId, Long leadId) throws IOException {
+        if (contracts.findFirstByOriginalName(original).isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
+        }
+        ActBook.Act act = ActBook.read(bytes);
+        if (act == null) {
+            return ResponseEntity.badRequest().body(new ApiError("contract"));
+        }
+        String number = fresh(act.number(), act.date(), original);
+        ContractEntity contract = new ContractEntity(Instant.now(), number, original);
+        contract.fill(number, act.client() == null ? "" : act.client(), act.inn(), act.address(), act.amount() == null ? BigDecimal.ZERO : act.amount(), false);
+        contract.details(date(act.date()), "КС-2", null, null, null, null, null);
+        contract.linked(clientId, null, leadId);
+        contract.replaceSchedule(List.of(new ScheduleEntity(contract, "По акту", act.amount() == null ? BigDecimal.ZERO : act.amount(), null, "final", 0)));
+        ContractEntity saved = contracts.save(contract);
+        Files.createDirectories(Path.of(properties.contractDir()));
+        Files.write(Path.of(properties.contractDir(), String.valueOf(saved.getId())), bytes);
+        works.replace(saved.getId(), null, priced(act.works()), original);
+        return ResponseEntity.status(HttpStatus.CREATED).body(draft(saved, null, false));
+    }
+
+    private String fresh(String number, String date, String original) {
+        String base = number == null || number.isBlank() ? "КС" : number.trim();
+        if (contracts.findByNumber(base).isEmpty()) {
+            return base;
+        }
+        String dated = date == null || date.isBlank() ? base + "-КС" : base + "-" + date;
+        if (contracts.findByNumber(dated).isEmpty()) {
+            return dated;
+        }
+        String named = dated + "-" + Integer.toUnsignedString(original.hashCode(), 36);
+        int extra = 2;
+        while (contracts.findByNumber(named).isPresent()) {
+            named = dated + "-" + extra;
+            extra++;
+        }
+        return named;
+    }
+
+    private static List<ContractWorks.Line> priced(List<ActBook.Line> lines) {
+        List<ContractWorks.Line> body = new ArrayList<>();
+        for (ActBook.Line line : lines) {
+            body.add(new ContractWorks.Line(line.title(), line.unit(), line.quantity(), line.price()));
+        }
+        return body;
     }
 
     @PostMapping(value = "/api/contracts", consumes = "application/json")
@@ -232,6 +332,17 @@ class ContractController {
         if (found.isEmpty()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
         }
+        ContractEntity contract = found.get();
+        if (contract.isConfirmed()) {
+            if (body == null || body.reason() == null || body.reason().isBlank()) {
+                return ResponseEntity.badRequest().body(new ApiError("reason"));
+            }
+            String was = contract.getAmount() == null ? null : contract.getAmount().toPlainString();
+            contract.cancel(body.reason().trim());
+            contracts.save(contract);
+            links.note(contract.getClientId(), contract.getLeadId(), "cancel", was, body.reason().trim());
+            return ResponseEntity.ok(draft(contract, null, false));
+        }
         String problem = problem(body);
         if (problem != null) {
             return ResponseEntity.badRequest().body(new ApiError(problem));
@@ -240,18 +351,21 @@ class ContractController {
         if (other.isPresent() && !other.get().getId().equals(id)) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
         }
-        ContractEntity contract = found.get();
         apply(contract, body, true);
+        if (body.works() != null) {
+            works.replace(contract.getId(), contract.getClientId(), body.works(), contract.getOriginalName());
+        }
         Long clientId = body.clientId() != null ? body.clientId() : contract.getClientId();
         Long leadId = body.leadId() != null ? body.leadId() : contract.getLeadId();
         links.place(contracts.save(contract), clientId, leadId);
+        works.bindClient(contract.getId(), contract.getClientId());
         return ResponseEntity.ok(draft(contract, null, false));
     }
 
     @PostMapping("/api/contracts/{id}/payments")
     ResponseEntity<?> pay(@PathVariable long id, @RequestBody(required = false) PayBody body) {
         var found = contracts.findById(id);
-        if (found.isEmpty() || !found.get().isConfirmed()) {
+        if (found.isEmpty() || !found.get().isConfirmed() || found.get().isCancelled()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
         }
         if (body == null || body.scheduleId() == null || body.amount() == null || body.date() == null) {
@@ -263,7 +377,23 @@ class ContractController {
         }
         step.get().pay(body.amount(), body.date(), body.method());
         schedule.save(step.get());
+        links.note(found.get().getClientId(), found.get().getLeadId(), "payment", null, body.date() + " " + body.amount().toPlainString());
         return ResponseEntity.ok(draft(found.get(), null, false));
+    }
+
+    private static BigDecimal paidOnActs(List<ContractEntity> rows) {
+        BigDecimal paid = BigDecimal.ZERO;
+        for (ContractEntity contract : rows) {
+            if (!"КС-2".equals(contract.getSubject())) {
+                continue;
+            }
+            for (ScheduleEntity step : contract.getSchedule()) {
+                if (step.getPaidOn() != null) {
+                    paid = paid.add(step.getPaidAmount() == null ? step.getAmount() : step.getPaidAmount());
+                }
+            }
+        }
+        return paid;
     }
 
     private static boolean inPeriod(LocalDate date, LocalDate from, LocalDate to) {
@@ -290,6 +420,15 @@ class ContractController {
     }
 
     private List<FinanceView.WorkLine> workLines(ContractEntity contract) {
+        List<ContractWorks.Line> stored = works.of(contract.getId());
+        if (!stored.isEmpty()) {
+            List<FinanceView.WorkLine> lines = new ArrayList<>();
+            for (ContractWorks.Line line : stored) {
+                BigDecimal margin = line.price() != null && line.cost() != null ? line.price().subtract(line.cost()) : null;
+                lines.add(new FinanceView.WorkLine(line.title(), line.price(), line.cost(), margin, false));
+            }
+            return lines;
+        }
         if (contract.getLeadId() == null) {
             return List.of();
         }
@@ -372,7 +511,7 @@ class ContractController {
         return rows;
     }
 
-    private static Draft draft(ContractEntity contract, ContractText.Read read, boolean compare) {
+    private Draft draft(ContractEntity contract, ContractText.Read read, boolean compare) {
         List<Draft.Step> steps = new ArrayList<>();
         if (compare && read != null) {
             for (ContractText.Row row : read.schedule()) {
@@ -397,7 +536,7 @@ class ContractController {
         return new Draft(
                 contract.getId(),
                 compare && read != null ? read.number() : contract.getNumber(),
-                read == null ? null : read.date(),
+                read == null ? (contract.getSignedOn() == null ? null : contract.getSignedOn().toString()) : read.date(),
                 compare && read != null ? read.subject() : contract.getSubject(),
                 compare && read != null ? read.amount() : contract.getAmount(),
                 compare && read != null ? read.vat() : contract.getVat(),
@@ -412,7 +551,8 @@ class ContractController {
                         new Draft.TextChange(scheduleText(contract), scheduleText(read))
                 ) : null,
                 confidence(read),
-                source(read)
+                source(read),
+                works.of(contract.getId())
         );
     }
 
@@ -544,7 +684,9 @@ class ContractController {
             Long leadId,
             Party client,
             Place object,
-            List<Row> schedule
+            List<Row> schedule,
+            List<ContractWorks.Line> works,
+            String reason
     ) {
         record Party(String name, String inn, String kpp, String ogrn, String address, String signatory) {
         }
@@ -577,7 +719,8 @@ class ContractController {
             List<Step> schedule,
             Compare compare,
             Map<String, String> confidence,
-            Map<String, Source> source
+            Map<String, Source> source,
+            List<ContractWorks.Line> works
     ) {
         record Party(String name, String inn, String kpp, String ogrn, String address, String signatory) {
         }

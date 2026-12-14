@@ -77,6 +77,12 @@ class ContractEntity {
     @Column(length = 200)
     private String signatory;
 
+    @Column(nullable = false)
+    private boolean cancelled;
+
+    @Column(name = "cancel_reason", length = 500)
+    private String cancelReason;
+
     @OneToMany(mappedBy = "contract", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("position")
     private List<ScheduleEntity> schedule = new ArrayList<>();
@@ -158,6 +164,19 @@ class ContractEntity {
 
     String getSignatory() {
         return signatory;
+    }
+
+    String getOriginalName() {
+        return originalName;
+    }
+
+    boolean isCancelled() {
+        return cancelled;
+    }
+
+    void cancel(String reason) {
+        this.cancelled = true;
+        this.cancelReason = reason;
     }
 
     void details(java.time.LocalDate signedOn, String subject, java.math.BigDecimal vat, String kpp, String ogrn, String address, String signatory) {
