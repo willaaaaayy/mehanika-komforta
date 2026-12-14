@@ -3,6 +3,7 @@ package com.mehanika.bot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -23,6 +24,7 @@ import com.mehanika.bot.dialog.Dialog;
 import com.mehanika.bot.dialog.InCallback;
 import com.mehanika.bot.dialog.InMessage;
 import com.mehanika.bot.dialog.ObjectPhoto;
+import com.mehanika.bot.lead.LeadFacts;
 import com.mehanika.bot.lead.LeadPhoto;
 import com.mehanika.bot.lead.CrmLeadSink;
 import com.mehanika.bot.lead.LeadStore;
@@ -166,6 +168,32 @@ class AcceptanceTest {
     }
 
     @Test
+    void numberlessPriceFileKeepsThePreviousCatalog() throws IOException {
+        Path file = Files.createTempFile("prices", ".json");
+        String original = Files.readString(Path.of("src/main/resources/prices.json"));
+        Files.writeString(file, original);
+        CatalogRepository repo = new CatalogRepository(file.toString());
+        assertEquals(1100, repo.current().work("screed").rate().standard());
+        assertEquals(0.15, repo.current().spread("finish", "new"));
+        Files.writeString(file, "{}");
+        assertEquals(1100, repo.current().work("screed").rate().standard());
+        assertEquals(0.15, repo.current().spread("finish", "new"));
+        Files.writeString(file, "{\"teaching\":true,\"note\":\"без чисел\"}");
+        assertEquals(1100, repo.current().work("screed").rate().standard());
+        Files.writeString(file, "{\"schemaVersion\":1,\"works\":{\"screed\":{\"title\":\"Стяжка\",\"prices\":{}}}}");
+        assertEquals(1100, repo.current().work("screed").rate().standard());
+        Files.writeString(file, "{");
+        assertEquals(1100, repo.current().work("screed").rate().standard());
+        ObjectNode root = (ObjectNode) Jsons.MAPPER.readTree(original);
+        ((ObjectNode) root.path("works").path("screed").path("prices")).put("standard", 1102);
+        Files.writeString(file, Jsons.MAPPER.writeValueAsString(root));
+        assertEquals(1102, repo.current().work("screed").rate().standard());
+        Path empty = Files.createTempFile("prices-empty", ".json");
+        Files.writeString(empty, "{}");
+        assertThrows(IllegalArgumentException.class, () -> new CatalogRepository(empty.toString()));
+    }
+
+    @Test
     void clientOverrideChangesOnlyThatRate() throws IOException {
         Path file = Files.createTempFile("prices", ".json");
         ObjectNode root = (ObjectNode) Jsons.MAPPER.readTree(Files.readString(Path.of("src/main/resources/prices.json")));
@@ -230,6 +258,7 @@ class AcceptanceTest {
         String asked = text(dialog.onMessage(msg("9000000000")));
         assertTrue(asked.contains("Если есть фото объекта"));
         assertTrue(text(dialog.onMessage(msg("нет"))).contains("Нужно фото. Или нажмите «Дальше»."));
+        assertTrue(text(dialog.onMessage(new InMessage(42, 2, 42, "tester", null))).contains("Нужно фото. Или нажмите «Дальше»."));
         byte[] jpeg = new byte[] {(byte) 0xff, (byte) 0xd8, (byte) 0xff, 0};
         for (int i = 0; i < 10; i++) {
             assertTrue(dialog.onObjectPhoto(42, ObjectPhoto.ok(new LeadPhoto("image/jpeg", jpeg))).isEmpty());
@@ -239,21 +268,58 @@ class AcceptanceTest {
     }
 
     @Test
+    void stickerOnThePhotoStepAsksForAPhoto() {
+        Dialog dialog = dialog(new LeadStore(Path.of("target", "unused-leads.jsonl")), null);
+        dialog.onMessage(msg("/start"));
+        String sticker = """
+                {"update_id":8,"message":{"message_id":9,"from":{"id":42,"username":"tester"},"chat":{"id":42,"type":"private"},"sticker":{"file_id":"x"}}}
+                """;
+        String early = text(new UpdateRouter(dialog).handle(Jsons.MAPPER.readTree(sticker)));
+        assertTrue(early.contains("На этом шаге нужно выбрать кнопку"));
+        assertFalse(early.contains("Нужно фото"));
+        driveSample(dialog, new ArrayList<>());
+        dialog.onMessage(msg("Иван"));
+        dialog.onMessage(msg("9000000000"));
+        String reply = text(new UpdateRouter(dialog).handle(Jsons.MAPPER.readTree(sticker)));
+        assertTrue(reply.contains("Нужно фото. Или нажмите «Дальше»."));
+        String card = text(dialog.onCallback(cb("ph:done")));
+        assertTrue(card.contains("Вилка"));
+        assertTrue(card.contains("Телефон: 9000000000"));
+    }
+
+    @Test
     void forwardSendsTheChosenObjectNotTheEstimate() throws IOException {
         Path file = Files.createTempFile("leads", ".jsonl");
         List<String> objects = new ArrayList<>();
-        CrmLeadSink sink = (name, phone, objectType) -> {
-            objects.add(name + "|" + phone + "|" + objectType);
-            return CrmLeadSink.Result.SENT;
+        List<LeadFacts> facts = new ArrayList<>();
+        CrmLeadSink sink = new CrmLeadSink() {
+            @Override
+            public CrmLeadSink.Result forward(String name, String phone, String objectType) {
+                objects.add(name + "|" + phone + "|" + objectType);
+                return CrmLeadSink.Result.SENT;
+            }
+
+            @Override
+            public CrmLeadSink.Result deliver(String name, String phone, String objectType, LeadFacts lead,
+                    com.mehanika.bot.lead.TelegramProfile profile, List<LeadPhoto> photos) {
+                facts.add(lead);
+                return forward(name, phone, objectType);
+            }
         };
         Dialog dialog = new Dialog(catalogs, new LeadStore(file), 77L, sink);
         driveSample(dialog, new ArrayList<>());
         dialog.onMessage(msg("Иван"));
         dialog.onMessage(msg("+7 (900) 000-00-00"));
-        dialog.onCallback(cb("ph:done"));
+        String card = text(dialog.onCallback(cb("ph:done")));
+        assertTrue(card.contains("Вилка"));
+        assertTrue(card.contains("Телефон: +7 (900) 000-00-00"));
         String reply = text(dialog.onCallback(cb("ok:1")));
         assertTrue(reply.contains("Заявку записал."));
         assertEquals(List.of("Иван|+7 (900) 000-00-00|Квартира"), objects);
+        assertEquals("both", facts.get(0).section());
+        assertEquals("Казань", facts.get(0).city());
+        assertFalse(objects.get(0).contains("Вилка"));
+        assertFalse(objects.get(0).contains("заглушка"));
     }
 
     @Test

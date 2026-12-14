@@ -3,6 +3,7 @@ package com.mehanika.bot.lead;
 import java.util.List;
 
 public record LeadFacts(
+        String section,
         Double floorArea,
         String grade,
         String condition,

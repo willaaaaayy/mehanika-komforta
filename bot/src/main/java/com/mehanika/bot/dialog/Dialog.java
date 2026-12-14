@@ -36,6 +36,7 @@ public class Dialog {
             + "/cancel — сбросить диалог\n"
             + "/myid — ваш Telegram id для уведомлений менеджеру";
     private static final String NEED = "На этом шаге нужно выбрать кнопку или отправить текст в нужном формате. Сбросить диалог — /cancel";
+    private static final String NEED_PHOTO = "Нужно фото. Или нажмите «Дальше».";
     private static final String IDLE = "Нажмите /start, чтобы собрать предварительный расчёт.";
     private static final String SUCCESS = "Заявку записал. Менеджер сверит объём и скажет, когда может выехать на замер.\n"
             + "Новый расчёт — /start";
@@ -83,6 +84,9 @@ public class Dialog {
                 return List.of(send(session.chatId, "Ваш id: <code>" + message.userId() + "</code>", null));
             }
             if (message.text() == null) {
+                if (session.step == Step.PHOTOS) {
+                    return List.of(send(session.chatId, NEED_PHOTO, null));
+                }
                 return List.of(send(session.chatId, session.step == Step.NONE ? IDLE : NEED, null));
             }
             return switch (session.step) {
@@ -95,7 +99,7 @@ public class Dialog {
                 case COMPLEX_TEXT -> onComplexText(session, message.text());
                 case NAME -> onName(session, message.text());
                 case PHONE -> onPhone(session, message.text());
-                case PHOTOS -> List.of(send(session.chatId, "Нужно фото. Или нажмите «Дальше».", null));
+                case PHOTOS -> List.of(send(session.chatId, NEED_PHOTO, null));
                 case NONE -> List.of(send(session.chatId, IDLE, null));
                 default -> List.of(send(session.chatId, NEED, null));
             };
@@ -521,7 +525,7 @@ public class Dialog {
                 return List.of(send(chatId, NEED, null));
             }
             if (photo == null || photo.kind() == ObjectPhoto.Kind.NOT_IMAGE) {
-                return List.of(send(chatId, "Нужно фото. Или нажмите «Дальше».", null));
+                return List.of(send(chatId, NEED_PHOTO, null));
             }
             if (photo.kind() == ObjectPhoto.Kind.TOO_BIG || session.photos.size() >= 10) {
                 return List.of(send(chatId, "Можно не больше 10 фото, каждое до 10 МБ.", null));
@@ -529,7 +533,7 @@ public class Dialog {
             LeadPhoto file = photo.photo();
             if (file == null || file.bytes() == null || file.bytes().length == 0 || file.bytes().length > LeadPhoto.MAX_BYTES
                     || LeadPhoto.sniff(file.bytes()) == null) {
-                return List.of(send(chatId, "Нужно фото. Или нажмите «Дальше».", null));
+                return List.of(send(chatId, NEED_PHOTO, null));
             }
             session.photos.add(new LeadPhoto(LeadPhoto.sniff(file.bytes()), file.bytes()));
             return List.of();
@@ -840,6 +844,7 @@ public class Dialog {
         LeadFacts facts() {
             String packageCode = "paint".equals(finishMode) || "turnkey".equals(finishMode) ? finishMode : null;
             return new LeadFacts(
+                    section,
                     floorArea, grade, condition, packageCode,
                     works == null ? null : List.copyOf(works),
                     city, electro, water, cameras, lan, chase, heightM,

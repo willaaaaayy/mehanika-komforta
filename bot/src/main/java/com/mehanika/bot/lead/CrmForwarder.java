@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -84,6 +85,7 @@ public class CrmForwarder implements CrmLeadSink {
         body.put("objectType", cleanObject);
         body.put("source", "telegram");
         if (facts != null) {
+            putText(body, "section", facts.section());
             putDecimal(body, "floorArea", facts.floorArea());
             putText(body, "grade", facts.grade());
             putText(body, "condition", facts.condition());
@@ -285,7 +287,13 @@ public class CrmForwarder implements CrmLeadSink {
                 }
                 String key = row.path("object_type").asText("");
                 String label = objectLabel == null ? key : objectLabel.apply(key);
-                CrmLeadSink.Result result = forward(row.path("name").asText(""), row.path("phone").asText(""), label == null ? key : label);
+                CrmLeadSink.Result result = deliver(
+                        row.path("name").asText(""),
+                        row.path("phone").asText(""),
+                        label == null || label.isBlank() ? key : label,
+                        factsFrom(row),
+                        profileFrom(row),
+                        List.of());
                 if (result == CrmLeadSink.Result.UNAVAILABLE) {
                     return;
                 }
@@ -312,6 +320,81 @@ public class CrmForwarder implements CrmLeadSink {
             log.warn("crm forward marker failed ({})", ex.getClass().getSimpleName());
         }
         return sent;
+    }
+
+    private static LeadFacts factsFrom(JsonNode row) {
+        String finishMode = textOrNull(row.get("finish_mode"));
+        String packageCode = "paint".equals(finishMode) || "turnkey".equals(finishMode) ? finishMode : null;
+        return new LeadFacts(
+                textOrNull(row.get("section")),
+                decimalOrNull(row.get("floor_area")),
+                textOrNull(row.get("grade")),
+                textOrNull(row.get("condition")),
+                packageCode,
+                listOrNull(row.get("works")),
+                textOrNull(row.get("city")),
+                intOrNull(row.get("electro")),
+                intOrNull(row.get("water")),
+                intOrNull(row.get("cameras")),
+                intOrNull(row.get("lan")),
+                boolOrNull(row.get("chase")),
+                decimalOrNull(row.get("height_m")),
+                listOrNull(row.get("complex_items")),
+                textOrNull(row.get("complex_note")));
+    }
+
+    private static TelegramProfile profileFrom(JsonNode row) {
+        JsonNode id = row.get("tg_id");
+        if (id == null || !id.isNumber()) {
+            return null;
+        }
+        long tgId = id.longValue();
+        if (tgId <= 0) {
+            return null;
+        }
+        return new TelegramProfile(tgId, textOrNull(row.get("tg_username")), "", "", "", null);
+    }
+
+    private static String textOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isTextual()) {
+            return null;
+        }
+        String value = node.asText();
+        return value.isBlank() ? null : value;
+    }
+
+    private static Double decimalOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isNumber()) {
+            return null;
+        }
+        return node.doubleValue();
+    }
+
+    private static Integer intOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isNumber()) {
+            return null;
+        }
+        return node.intValue();
+    }
+
+    private static Boolean boolOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isBoolean()) {
+            return null;
+        }
+        return node.booleanValue();
+    }
+
+    private static List<String> listOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isArray()) {
+            return null;
+        }
+        List<String> values = new ArrayList<>();
+        for (JsonNode item : node) {
+            if (item != null && item.isTextual()) {
+                values.add(item.asText());
+            }
+        }
+        return values;
     }
 
     private static Path markerNear(String leadsPath) {

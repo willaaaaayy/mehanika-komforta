@@ -113,6 +113,9 @@ public final class PriceCatalog {
     }
 
     public static PriceCatalog load(JsonNode root) {
+        if (root == null || !root.isObject() || !containsNumber(root)) {
+            throw new IllegalArgumentException("prices");
+        }
         Map<String, Work> works = new LinkedHashMap<>();
         for (var entry : entries(root.path("works"))) {
             JsonNode node = entry.getValue();
@@ -147,17 +150,20 @@ public final class PriceCatalog {
         for (var entry : entries(root.path("clientOverrides"))) {
             overrides.put(entry.getKey(), clientPatch(entry.getValue()));
         }
+        if (works.isEmpty() || points.isEmpty()) {
+            throw new IllegalArgumentException("prices");
+        }
         JsonNode teaching = root.path("teaching");
         boolean marked = teaching.isMissingNode() || teaching.isNull() || teaching.asBoolean(true);
         return new PriceCatalog(
                 marked,
-                root.path("validDays").asInt(),
-                root.path("minOrder").asInt(),
-                root.path("defaultHeight").asDouble(),
-                root.path("wallFactor").asDouble(),
-                root.path("chaseLabor").asDouble(),
-                root.path("highCeiling").asDouble(),
-                root.path("highHeightM").asDouble(),
+                requiredInt(root, "validDays"),
+                requiredInt(root, "minOrder"),
+                requiredDouble(root, "defaultHeight"),
+                requiredDouble(root, "wallFactor"),
+                requiredDouble(root, "chaseLabor"),
+                requiredDouble(root, "highCeiling"),
+                requiredDouble(root, "highHeightM"),
                 strings(root.path("baseExcludes")),
                 stringsMap(root.path("grades")),
                 stringsMap(root.path("objects")),
@@ -167,7 +173,7 @@ public final class PriceCatalog {
                 points,
                 stringsMap(root.path("complex")),
                 stringsMap(root.path("complexNeeds")),
-                doubles(root.path("spread")),
+                numberDoubles(root.get("spread")),
                 overrides);
     }
 
@@ -286,12 +292,66 @@ public final class PriceCatalog {
     }
 
     private static Rate rate(JsonNode node) {
-        JsonNode prices = node.path("prices");
+        JsonNode prices = node.get("prices");
+        if (prices == null || !prices.isObject()) {
+            throw new IllegalArgumentException("prices");
+        }
         return new Rate(
-                prices.path("economy").asInt(),
-                prices.path("standard").asInt(),
-                prices.path("premium").asInt(),
-                node.path("laborShare").asDouble());
+                requiredInt(prices, "economy"),
+                requiredInt(prices, "standard"),
+                requiredInt(prices, "premium"),
+                requiredDouble(node, "laborShare"));
+    }
+
+    private static int requiredInt(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        if (value == null || !value.isNumber()) {
+            throw new IllegalArgumentException(field);
+        }
+        return value.intValue();
+    }
+
+    private static double requiredDouble(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        if (value == null || !value.isNumber()) {
+            throw new IllegalArgumentException(field);
+        }
+        return value.doubleValue();
+    }
+
+    private static boolean containsNumber(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return false;
+        }
+        if (node.isNumber()) {
+            return true;
+        }
+        if (node.isObject() || node.isArray()) {
+            for (JsonNode child : node) {
+                if (containsNumber(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Map<String, Double> numberDoubles(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            throw new IllegalArgumentException("spread");
+        }
+        Map<String, Double> map = new LinkedHashMap<>();
+        for (var entry : entries(node)) {
+            JsonNode value = entry.getValue();
+            if (value == null || !value.isNumber()) {
+                throw new IllegalArgumentException("spread");
+            }
+            map.put(entry.getKey(), value.doubleValue());
+        }
+        if (map.isEmpty()) {
+            throw new IllegalArgumentException("spread");
+        }
+        return map;
     }
 
     private static ClientPatch clientPatch(JsonNode node) {
