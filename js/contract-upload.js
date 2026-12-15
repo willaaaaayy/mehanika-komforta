@@ -39,6 +39,11 @@ function caption(text) {
   return node;
 }
 
+function noteText(work) {
+  if (!work || work.note == null) return "";
+  return String(work.note).trim();
+}
+
 function workPrice(work) {
   if (!work) return null;
   if (work.price != null && work.price !== "") return work.price;
@@ -70,7 +75,49 @@ function workLine(work) {
   price.inputMode = "decimal";
   price.value = workPrice(work) == null ? "" : String(workPrice(work));
   price.setAttribute("aria-label", "Цена");
-  line.append(title, unit, quantity, price);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn";
+  remove.textContent = "Убрать";
+  remove.addEventListener("click", function () { line.remove(); });
+  line.append(title, unit, quantity, price, remove);
+  return line;
+}
+
+function scheduleLine(row) {
+  const line = document.createElement("div");
+  line.className = "schedule-edit";
+  const rowTitle = document.createElement("input");
+  rowTitle.value = row && row.title ? row.title : "";
+  rowTitle.setAttribute("aria-label", "Название платежа");
+  const amount = document.createElement("input");
+  amount.inputMode = "decimal";
+  amount.autocomplete = "off";
+  amount.value = row && row.amount != null ? String(row.amount) : "";
+  amount.setAttribute("aria-label", "Сумма платежа");
+  const due = document.createElement("input");
+  due.type = "date";
+  due.value = row && row.due ? String(row.due) : "";
+  due.setAttribute("aria-label", "Дата платежа");
+  const kind = document.createElement("select");
+  kind.setAttribute("aria-label", "Вид платежа");
+  [["advance", "Аванс"], ["stage", "Этап"], ["final", "Окончательный"]].forEach(function (pair) {
+    kind.append(new Option(pair[1], pair[0]));
+  });
+  kind.value = row && row.kind ? row.kind : "advance";
+  const rule = document.createElement("span");
+  rule.className = "muted";
+  rule.textContent = dueLabel(row);
+  due.addEventListener("input", function () {
+    rule.textContent = due.value ? "" : dueLabel(row);
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn";
+  remove.textContent = "Убрать";
+  remove.addEventListener("click", function () { line.remove(); });
+  line.dataset.rule = row && row.dueRule ? JSON.stringify(row.dueRule) : "";
+  line.append(rowTitle, amount, due, kind, rule, remove);
   return line;
 }
 
@@ -91,7 +138,10 @@ export function appendContractWorks(parent, contract) {
   captionNode.textContent = "Цены работ этого договора";
   const head = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["Название", "Ед.", "Количество", "Цена"].forEach(function (label) {
+  const showNote = works.some(function (work) { return noteText(work) !== ""; });
+  const headers = ["Название", "Ед.", "Количество", "Цена"];
+  if (showNote) headers.push("Примечание");
+  headers.forEach(function (label) {
     const cell = document.createElement("th");
     cell.textContent = label;
     headRow.append(cell);
@@ -100,11 +150,17 @@ export function appendContractWorks(parent, contract) {
   const body = document.createElement("tbody");
   works.forEach(function (work) {
     const row = document.createElement("tr");
-    [["title", work.title || "—"], ["unit", work.unit || "—"], ["quantity", quantityText(work.quantity)], ["price", workPrice(work) == null ? "—" : money(workPrice(work))]].forEach(function (pair) {
+    const cells = [
+      ["title", "Название", work.title || "—"],
+      ["unit", "Ед.", work.unit || "—"],
+      ["quantity", "Количество", quantityText(work.quantity)],
+      ["price", "Цена", workPrice(work) == null ? "—" : money(workPrice(work))]
+    ];
+    if (showNote) cells.push(["note", "Примечание", noteText(work) || "—"]);
+    cells.forEach(function (pair) {
       const cell = document.createElement("td");
-      const labels = { title: "Название", unit: "Ед.", quantity: "Количество", price: "Цена" };
-      cell.dataset.label = labels[pair[0]];
-      cell.textContent = pair[1];
+      cell.dataset.label = pair[1];
+      cell.textContent = pair[2];
       row.append(cell);
     });
     body.append(row);
@@ -236,6 +292,7 @@ export function openContractUpload(options) {
       name.textContent = label;
       const mark = marked(key, draft);
       if (mark) node.classList.add(mark);
+      node.dataset.key = key;
       node.value = value == null ? "" : String(value);
       node.addEventListener("focus", function () {
         const source = draft.source && draft.source[key];
@@ -251,51 +308,62 @@ export function openContractUpload(options) {
       fields.append(wrap);
       return node;
     }
-    const inputs = {};
-    inputs.number = bind("number", "Номер", draft.number, document.createElement("input"));
-    inputs.date = bind("date", "Дата", draft.date, document.createElement("input"));
-    inputs.subject = bind("subject", "Предмет", draft.subject, document.createElement("input"));
-    inputs.amount = bind("amount", "Сумма, ₽", draft.amount, document.createElement("input"));
-    inputs.vat = bind("vat", "НДС", draft.vat, document.createElement("input"));
+    const dateValue = draft.date == null ? "" : String(draft.date);
+    const dateNode = document.createElement("input");
+    if (!dateValue || /^\d{4}-\d{2}-\d{2}$/.test(dateValue)) dateNode.type = "date";
+    const amountNode = document.createElement("input");
+    amountNode.inputMode = "decimal";
+    amountNode.autocomplete = "off";
+    bind("number", "Номер", draft.number, document.createElement("input"));
+    bind("date", "Дата", dateValue, dateNode);
+    bind("subject", "Предмет", draft.subject, document.createElement("input"));
+    bind("amount", "Сумма, ₽", draft.amount, amountNode);
+    const amountHint = document.createElement("p");
+    amountHint.className = "muted";
+    amountHint.textContent = "Сумму впишите сами. Экран строки работ и график не складывает.";
+    fields.append(amountHint);
+    bind("vat", "НДС", draft.vat, document.createElement("input"));
+    const partyTitle = document.createElement("h3");
+    partyTitle.textContent = "Сторона";
+    fields.append(partyTitle);
     const client = draft.client || {};
-    inputs.clientName = bind("client.name", "Клиент", client.name, document.createElement("input"));
-    inputs.inn = bind("client.inn", "ИНН", client.inn, document.createElement("input"));
-    inputs.kpp = bind("client.kpp", "КПП", client.kpp, document.createElement("input"));
-    inputs.ogrn = bind("client.ogrn", "ОГРН", client.ogrn, document.createElement("input"));
-    inputs.clientAddress = bind("client.address", "Адрес стороны", client.address, document.createElement("input"));
-    inputs.signatory = bind("client.signatory", "Подписант", client.signatory, document.createElement("input"));
-    inputs.objectAddress = bind("object.address", "Объект", draft.object && draft.object.address, document.createElement("input"));
+    bind("client.name", "Клиент", client.name, document.createElement("input"));
+    bind("client.inn", "ИНН", client.inn, document.createElement("input"));
+    bind("client.kpp", "КПП", client.kpp, document.createElement("input"));
+    bind("client.ogrn", "ОГРН", client.ogrn, document.createElement("input"));
+    bind("client.address", "Адрес стороны", client.address, document.createElement("input"));
+    bind("client.signatory", "Подписант", client.signatory, document.createElement("input"));
+    bind("object.address", "Объект", draft.object && draft.object.address, document.createElement("input"));
+    const scheduleTitle = document.createElement("h3");
+    scheduleTitle.textContent = "График";
+    const scheduleHint = document.createElement("p");
+    scheduleHint.className = "muted";
+    scheduleHint.textContent = "Название, сумма, дата и вид платежа. В сумму договора график сам не входит.";
     const schedule = document.createElement("div");
-    (draft.schedule || [{ title: "", kind: "advance", amount: null, due: null }]).forEach(function (row, index) {
-      const line = document.createElement("div");
-      line.className = "schedule-edit";
-      const rowTitle = document.createElement("input");
-      rowTitle.value = row.title || "";
-      const amount = document.createElement("input");
-      amount.value = row.amount == null ? "" : String(row.amount);
-      const due = document.createElement("input");
-      due.type = "date";
-      due.value = row.due || "";
-      const kind = document.createElement("select");
-      [["advance", "Аванс"], ["stage", "Этап"], ["final", "Окончательный"]].forEach(function (pair) {
-        kind.append(new Option(pair[1], pair[0]));
-      });
-      kind.value = row.kind || "advance";
-      const rule = document.createElement("span");
-      rule.className = "muted";
-      rule.textContent = dueLabel(row);
-      line.dataset.rule = row.dueRule ? JSON.stringify(row.dueRule) : "";
-      line.append(rowTitle, amount, due, kind, rule);
+    schedule.className = "schedule-edit-list";
+    const sourceSchedule = Array.isArray(draft.schedule) && draft.schedule.length
+      ? draft.schedule
+      : [{ title: "", kind: "advance", amount: null, due: null }];
+    sourceSchedule.forEach(function (row, index) {
+      const line = scheduleLine(row);
+      const amount = line.querySelectorAll("input")[1];
       const scheduleMark = marked("schedule." + index + ".amount", draft);
-      if (scheduleMark) amount.classList.add(scheduleMark);
+      if (scheduleMark && amount) amount.classList.add(scheduleMark);
       schedule.append(line);
     });
-    fields.append(schedule);
+    const addPayment = document.createElement("button");
+    addPayment.type = "button";
+    addPayment.className = "btn";
+    addPayment.textContent = "Добавить платёж";
+    addPayment.addEventListener("click", function () {
+      schedule.append(scheduleLine(null));
+    });
+    fields.append(scheduleTitle, scheduleHint, schedule, addPayment);
     const worksTitle = document.createElement("h3");
     worksTitle.textContent = "Работы этого договора";
     const worksHint = document.createElement("p");
     worksHint.className = "muted";
-    worksHint.textContent = "В каждой строке: название, единица, количество, цена.";
+    worksHint.textContent = "Название, единица, количество и цена. Эти правки сумму договора не меняют.";
     const works = document.createElement("div");
     works.className = "works-edit";
     const sourceWorks = Array.isArray(draft.works) ? draft.works : [];
@@ -421,32 +489,33 @@ export function openContractUpload(options) {
         kind: nodes[3].value,
         dueRule: nodes[2].value ? null : dueRule
       };
+    }).filter(function (row) {
+      return row.title || row.amount != null || row.due || (row.kind && row.kind !== "advance");
+    });
+    const values = {};
+    review.querySelectorAll("[data-key]").forEach(function (node) {
+      values[node.dataset.key] = node.value.trim();
     });
     const body = {
-      number: review.querySelectorAll("input")[0] ? undefined : undefined,
       clientId: options.clientId || null,
       leadId: options.leadId || null,
       addendumOf: options.addendumOf || null,
-      schedule: schedule
+      schedule: schedule,
+      number: values.number,
+      date: values.date || null,
+      subject: values.subject,
+      amount: numberOrNull(values.amount),
+      vat: numberOrNull(values.vat),
+      client: {
+        name: values["client.name"],
+        inn: values["client.inn"],
+        kpp: values["client.kpp"],
+        ogrn: values["client.ogrn"],
+        address: values["client.address"],
+        signatory: values["client.signatory"]
+      },
+      object: { address: values["object.address"] }
     };
-    const named = review.querySelectorAll(".field input");
-    const keys = ["number", "date", "subject", "amount", "vat", "clientName", "inn", "kpp", "ogrn", "clientAddress", "signatory", "objectAddress"];
-    const values = {};
-    named.forEach(function (node, index) { values[keys[index]] = node.value.trim(); });
-    body.number = values.number;
-    body.date = values.date || null;
-    body.subject = values.subject;
-    body.amount = numberOrNull(values.amount);
-    body.vat = numberOrNull(values.vat);
-    body.client = {
-      name: values.clientName,
-      inn: values.inn,
-      kpp: values.kpp,
-      ogrn: values.ogrn,
-      address: values.clientAddress,
-      signatory: values.signatory
-    };
-    body.object = { address: values.objectAddress };
     body.works = [...review.querySelectorAll(".work-edit")].map(function (line) {
       const nodes = line.querySelectorAll("input");
       return {

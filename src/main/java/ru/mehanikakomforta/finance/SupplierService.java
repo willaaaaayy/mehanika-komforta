@@ -146,6 +146,14 @@ public class SupplierService {
         return card(supplier, true);
     }
 
+    public SupplierDocumentEntity findDocument(long supplierId, long documentId) {
+        SupplierDocumentEntity document = documents.findById(documentId).orElse(null);
+        if (document == null || !document.getSupplierId().equals(supplierId)) {
+            return null;
+        }
+        return document;
+    }
+
     @Transactional
     public Card cancel(long supplierId, long documentId, String reason) {
         if (reason == null || reason.isBlank()) {

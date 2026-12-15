@@ -121,6 +121,7 @@ class LeadScenariosTest {
 
         mvc.perform(patch("/api/leads/" + id)
                         .session(session(login))
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"stage\":\"warranty\"}"))
                 .andExpect(status().isOk())
@@ -146,6 +147,7 @@ class LeadScenariosTest {
 
         mvc.perform(post("/api/leads")
                         .session(session(login))
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"name":"Сам","phone":"79000000000","objectType":"Офис","source":"manual"}

@@ -1,5 +1,6 @@
 package ru.mehanikakomforta.clients;
 
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import ru.mehanikakomforta.leads.AdminGuard;
@@ -27,6 +28,42 @@ public final class ClientAccess {
 
     public static boolean canReadClients() {
         return canConvert();
+    }
+
+    public static boolean authenticated() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null
+                && authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken);
+    }
+
+    public static boolean canReadContract() {
+        if (!authenticated()) {
+            return false;
+        }
+        String role = role();
+        return "director".equals(role) || "rop".equals(role) || "manager".equals(role) || "accountant".equals(role);
+    }
+
+    public static boolean canWriteContract(String owner) {
+        if (!authenticated()) {
+            return false;
+        }
+        String role = role();
+        if ("director".equals(role) || "rop".equals(role)) {
+            return true;
+        }
+        return "manager".equals(role) && owner != null && owner.equals(actor());
+    }
+
+    public static boolean canReadThisContract(String owner) {
+        if (!canReadContract()) {
+            return false;
+        }
+        if ("manager".equals(role())) {
+            return owner != null && owner.equals(actor());
+        }
+        return "director".equals(role()) || "rop".equals(role()) || "accountant".equals(role());
     }
 
     private static String role() {

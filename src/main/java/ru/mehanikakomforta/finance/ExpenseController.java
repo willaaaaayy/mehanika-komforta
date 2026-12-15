@@ -76,6 +76,7 @@ class ExpenseController {
             @RequestParam(required = false) String interest,
             @RequestParam(required = false) String owed,
             @RequestParam(required = false) String confirmed,
+            @RequestParam(required = false) String reason,
             @RequestParam(value = "file", required = false) MultipartFile file
     ) throws IOException {
         if (!ClientAccess.canConvert()) {
@@ -84,6 +85,15 @@ class ExpenseController {
         ExpenseEntity expense = expenses.findById(id).orElse(null);
         if (expense == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
+        }
+        if (expense.isConfirmed()) {
+            String cause = blank(reason);
+            if (cause == null) {
+                return ResponseEntity.badRequest().body(new ApiError("reason"));
+            }
+            expense.cancel(cause);
+            expenses.save(expense);
+            return ResponseEntity.ok(view(expense));
         }
         String problem = problem(date, kind, category, object);
         if (problem != null) {

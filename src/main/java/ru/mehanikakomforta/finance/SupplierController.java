@@ -151,6 +151,9 @@ class SupplierController {
         if (!ClientAccess.signedIn()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
         }
+        if (suppliers.findDocument(id, documentId) == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
+        }
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("confirmed"));
     }
 

@@ -1258,8 +1258,128 @@ dialog.dialog-wide { width: min(64rem, calc(100% - 24px)); }
 
 @media (min-width: 600px) {
   .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .schedule-edit { grid-template-columns: 1.4fr 0.8fr 0.9fr 0.9fr; }
-  .work-edit { grid-template-columns: 1.4fr 0.6fr 0.7fr 0.8fr; }
+  .schedule-edit { grid-template-columns: minmax(0, 1.3fr) 0.7fr 0.8fr 0.8fr minmax(5rem, auto) auto; }
+  .work-edit { grid-template-columns: minmax(0, 1.4fr) 0.6fr 0.7fr 0.8fr auto; }
+}
+
+.schedule-edit input,
+.schedule-edit select,
+.work-edit input {
+  min-width: 0;
+}
+
+.build-head {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.build-head .field,
+.build-line .field,
+.build-head input,
+.build-line input,
+.price-catalog .price-row {
+  min-width: 0;
+  margin: 0;
+}
+
+.price-catalog {
+  max-height: 18rem;
+  margin: 0 0 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.price-catalog .price-row {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  font-weight: 650;
+  white-space: normal;
+  text-align: left;
+}
+
+.price-catalog .price-row small {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.build-line {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--card);
+  background: var(--bg);
+}
+
+.build-line .line-title {
+  margin: 0;
+  font-weight: 650;
+}
+
+.build-line .field {
+  margin: 0;
+}
+
+.build-line .line-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.file-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0;
+}
+
+label.check-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 8px 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+label.check-line input {
+  width: 1.25rem;
+  min-width: 1.25rem;
+  min-height: 1.25rem;
+  margin: 0;
+}
+
+@media (min-width: 800px) {
+  .build-head {
+    grid-template-columns: 1.1fr 0.8fr minmax(0, 1.4fr);
+  }
+
+  .build-line .line-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .build-line.custom .line-fields {
+    grid-template-columns: minmax(0, 1.3fr) 0.7fr repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (forced-colors: active) {

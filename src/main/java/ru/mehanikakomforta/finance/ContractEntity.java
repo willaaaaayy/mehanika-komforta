@@ -77,6 +77,18 @@ class ContractEntity {
     @Column(length = 200)
     private String signatory;
 
+    @Column(nullable = false)
+    private boolean cancelled;
+
+    @Column(name = "cancel_reason", length = 500)
+    private String cancelReason;
+
+    @Column(name = "from_works", nullable = false)
+    private boolean fromWorks;
+
+    @Column(nullable = false)
+    private boolean corrected;
+
     @OneToMany(mappedBy = "contract", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("position")
     private List<ScheduleEntity> schedule = new ArrayList<>();
@@ -158,6 +170,53 @@ class ContractEntity {
 
     String getSignatory() {
         return signatory;
+    }
+
+    String getOriginalName() {
+        return originalName;
+    }
+
+    boolean isCancelled() {
+        return cancelled;
+    }
+
+    void cancel(String reason) {
+        this.cancelled = true;
+        this.cancelReason = reason;
+    }
+
+    boolean isFromWorks() {
+        return fromWorks;
+    }
+
+    void markFromWorks() {
+        this.fromWorks = true;
+    }
+
+    void confirm() {
+        this.confirmed = true;
+    }
+
+    boolean isCorrected() {
+        return corrected;
+    }
+
+    void corrected() {
+        this.corrected = true;
+    }
+
+    void dropLead() {
+        this.leadId = null;
+    }
+
+    void moveObject(Long objectId) {
+        this.objectId = objectId;
+    }
+
+    void attach(Long clientId, Long objectId) {
+        this.clientId = clientId;
+        this.objectId = objectId;
+        this.leadId = null;
     }
 
     void details(java.time.LocalDate signedOn, String subject, java.math.BigDecimal vat, String kpp, String ogrn, String address, String signatory) {

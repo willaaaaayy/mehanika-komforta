@@ -54,6 +54,12 @@ class ExpenseEntity {
     @Column(nullable = false, length = 80)
     private String actor;
 
+    @Column(nullable = false)
+    private boolean cancelled;
+
+    @Column(name = "cancel_reason", length = 500)
+    private String cancelReason;
+
     protected ExpenseEntity() {
     }
 
@@ -106,6 +112,15 @@ class ExpenseEntity {
 
     boolean isConfirmed() {
         return confirmed;
+    }
+
+    boolean isCancelled() {
+        return cancelled;
+    }
+
+    void cancel(String reason) {
+        this.cancelled = true;
+        this.cancelReason = reason;
     }
 
     String getFileName() {

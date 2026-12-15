@@ -59,7 +59,8 @@ record FinanceView(
             LocalDate due,
             String kind,
             String status,
-            Integer overdueDays
+            Integer overdueDays,
+            LocalDate paidOn
     ) {
     }
 

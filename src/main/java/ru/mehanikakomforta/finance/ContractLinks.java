@@ -6,6 +6,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import ru.mehanikakomforta.CrmProperties;
+import ru.mehanikakomforta.clients.ClientAccess;
 import ru.mehanikakomforta.clients.ClientEntity;
 import ru.mehanikakomforta.clients.ClientEventEntity;
 import ru.mehanikakomforta.clients.ClientEventRepository;
@@ -19,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +29,8 @@ import java.util.Locale;
 @Order(1)
 public class ContractLinks implements ApplicationRunner {
 
+    private static final ZoneId SARATOV = ZoneId.of("Europe/Saratov");
+
     private final ContractRepository contracts;
     private final WorkObjectRepository objects;
     private final ClientRepository clients;
@@ -34,6 +38,8 @@ public class ContractLinks implements ApplicationRunner {
     private final LeadRepository leads;
     private final CrmProperties properties;
     private final ClientFields cardFields;
+    private final ContractWorks works;
+    private final ExpenseRepository expenses;
 
     public ContractLinks(
             ContractRepository contracts,
@@ -42,7 +48,9 @@ public class ContractLinks implements ApplicationRunner {
             ClientEventRepository events,
             LeadRepository leads,
             CrmProperties properties,
-            ClientFields cardFields
+            ClientFields cardFields,
+            ContractWorks works,
+            ExpenseRepository expenses
     ) {
         this.contracts = contracts;
         this.objects = objects;
@@ -51,6 +59,8 @@ public class ContractLinks implements ApplicationRunner {
         this.leads = leads;
         this.properties = properties;
         this.cardFields = cardFields;
+        this.works = works;
+        this.expenses = expenses;
     }
 
     @Override
@@ -71,6 +81,40 @@ public class ContractLinks implements ApplicationRunner {
 
     public boolean hasContract(Long clientId) {
         return clientId != null && contracts.countByClientIdAndConfirmedTrue(clientId) > 0;
+    }
+
+    public String unconvertBlock(Long clientId) {
+        if (clientId == null) {
+            return null;
+        }
+        for (ContractEntity contract : contracts.findByClientIdAndConfirmedTrueOrderByCreatedAtDesc(clientId)) {
+            for (ScheduleEntity step : contract.getSchedule()) {
+                if (step.getPaidOn() != null) {
+                    return "payments";
+                }
+            }
+        }
+        if (hasContract(clientId)) {
+            return "contracts";
+        }
+        for (WorkObjectEntity site : objects.findByClientIdOrderById(clientId)) {
+            if (site.getAddress() == null) {
+                continue;
+            }
+            for (ExpenseEntity expense : expenses.findAllByOrderBySpentOnDesc()) {
+                if (!expense.isCancelled() && site.getAddress().equals(expense.getObjectName())) {
+                    return "expenses";
+                }
+            }
+        }
+        return null;
+    }
+
+    public void note(Long clientId, Long leadId, String action, String was, String became) {
+        if (clientId == null) {
+            return;
+        }
+        events.save(new ClientEventEntity(clientId, leadId, Instant.now(), ClientAccess.actor(), action, was, became));
     }
 
     public Money money(Long clientId) {
@@ -129,12 +173,13 @@ public class ContractLinks implements ApplicationRunner {
         Long objectId = objectFor(client.getId(), contract.getObjectAddress());
         contract.linked(client.getId(), objectId, lead == null ? null : lead.getId());
         contracts.save(contract);
+        works.bindClient(contract.getId(), client.getId());
         if (lead != null && lead.getClientId() == null) {
-            lead.converted(client.getId(), Instant.now(), "director");
+            lead.converted(client.getId(), Instant.now(), ClientAccess.actor());
             leads.save(lead);
         }
         if (created) {
-            events.save(new ClientEventEntity(client.getId(), lead == null ? null : lead.getId(), Instant.now(), "director", "contract"));
+            events.save(new ClientEventEntity(client.getId(), lead == null ? null : lead.getId(), Instant.now(), ClientAccess.actor(), "contract"));
         }
         java.util.Map<String, String> copied = new java.util.LinkedHashMap<>();
         copied.put("client.kpp", contract.getClientKpp());
@@ -145,7 +190,45 @@ public class ContractLinks implements ApplicationRunner {
         return client.getId();
     }
 
-    private void rememberRules(ContractEntity contract) {
+    @Transactional
+    public Long placeOnClient(ContractEntity contract, Long clientId) {
+        if (contract == null || clientId == null) {
+            return null;
+        }
+        ClientEntity client = clients.findById(clientId).orElse(null);
+        if (client == null) {
+            return null;
+        }
+        contract.confirm();
+        Long objectId = objectFor(client.getId(), contract.getObjectAddress());
+        contract.attach(client.getId(), objectId);
+        contracts.save(contract);
+        works.bindClient(contract.getId(), client.getId());
+        client.remember(contract.getClientInn(), contract.getClientAddress());
+        clients.save(client);
+        java.util.Map<String, String> copied = new java.util.LinkedHashMap<>();
+        copied.put("client.kpp", contract.getClientKpp());
+        copied.put("client.ogrn", contract.getClientOgrn());
+        copied.put("client.signatory", contract.getSignatory());
+        copied.put("object.address", contract.getObjectAddress());
+        cardFields.rememberContract(client.getId(), copied);
+        events.save(new ClientEventEntity(client.getId(), null, Instant.now(), ClientAccess.actor(), "contract", null, contract.getNumber()));
+        return client.getId();
+    }
+
+    public void relink(ContractEntity contract) {
+        if (contract == null || !contract.isConfirmed() || contract.getClientId() == null) {
+            return;
+        }
+        contract.moveObject(objectFor(contract.getClientId(), contract.getObjectAddress()));
+        contracts.save(contract);
+        works.bindClient(contract.getId(), contract.getClientId());
+    }
+
+    void rememberRules(ContractEntity contract) {
+        if (contract.isCorrected()) {
+            return;
+        }
         Path file = Path.of(properties.contractDir(), String.valueOf(contract.getId()));
         if (!Files.isRegularFile(file)) {
             return;
@@ -184,11 +267,14 @@ public class ContractLinks implements ApplicationRunner {
     }
 
     private static Money moneyOf(List<ContractEntity> rows) {
+        if (rows.isEmpty()) {
+            return new Money(0, null, null, null, null, null);
+        }
         BigDecimal amount = BigDecimal.ZERO;
         BigDecimal paid = BigDecimal.ZERO;
         BigDecimal overdue = BigDecimal.ZERO;
         Next next = null;
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(SARATOV);
         for (ContractEntity contract : rows) {
             amount = amount.add(contract.getAmount());
             for (ScheduleEntity step : contract.getSchedule()) {
@@ -210,11 +296,11 @@ public class ContractLinks implements ApplicationRunner {
         return new Money(rows.size(), amount, paid, due, overdue.signum() == 0 ? BigDecimal.ZERO : overdue, next);
     }
 
-    private static Card card(ContractEntity contract) {
+    private Card card(ContractEntity contract) {
         List<Step> steps = new ArrayList<>();
         for (ScheduleEntity step : contract.getSchedule()) {
             Rule rule = step.getDueBasis() == null ? null : new Rule(step.getDueBasis(), step.getDueDays());
-            steps.add(new Step(step.getId(), step.getTitle(), step.getAmount(), step.getDueOn(), step.getKind(), rule));
+            steps.add(new Step(step.getId(), step.getTitle(), step.getAmount(), step.getDueOn(), step.getKind(), rule, step.getPaidOn()));
         }
         return new Card(
                 contract.getId(),
@@ -222,7 +308,8 @@ public class ContractLinks implements ApplicationRunner {
                 contract.getAmount(),
                 new Party(contract.getClientName(), contract.getClientInn()),
                 new Place(contract.getObjectAddress()),
-                steps
+                steps,
+                works.of(contract.getId())
         );
     }
 
@@ -255,7 +342,7 @@ public class ContractLinks implements ApplicationRunner {
     public record Next(BigDecimal amount, LocalDate date) {
     }
 
-    public record Card(Long id, String number, BigDecimal amount, Party client, Place object, List<Step> schedule) {
+    public record Card(Long id, String number, BigDecimal amount, Party client, Place object, List<Step> schedule, List<ContractWorks.Line> works) {
     }
 
     public record Party(String name, String inn) {
@@ -264,7 +351,7 @@ public class ContractLinks implements ApplicationRunner {
     public record Place(String address) {
     }
 
-    public record Step(Long id, String title, BigDecimal amount, LocalDate due, String kind, Rule dueRule) {
+    public record Step(Long id, String title, BigDecimal amount, LocalDate due, String kind, Rule dueRule, LocalDate paidOn) {
     }
 
     public record Rule(String basis, Integer businessDays) {

@@ -1,6 +1,7 @@
 import { api, bindLogout, requireOwner } from "./api.js";
 import { money, ruDate, sectionName, spokenWhen, telHref } from "./format.js";
 import { toast } from "./ui.js";
+import { openContractBuild } from "./contract-build.js";
 import { appendContractWorks, contractBlock, openContractUpload } from "./contract-upload.js";
 import { objectStatus } from "./object-status.js";
 
@@ -419,6 +420,16 @@ document.getElementById("upload-contract").addEventListener("click", function ()
     clientId: id,
     stay: true,
     onDone: function () { location.href = "client.html?id=" + id + "&tab=contracts"; }
+  });
+});
+
+document.getElementById("build-contract").addEventListener("click", function () {
+  openContractBuild({
+    clientId: id,
+    address: client && client.address ? client.address : "",
+    onSigned: function () {
+      location.href = "client.html?id=" + id + "&tab=contracts";
+    }
   });
 });
 
