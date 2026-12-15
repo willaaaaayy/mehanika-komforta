@@ -1,5 +1,5 @@
 import { api, bindLogout, errorCode, requireOwner } from "./api.js";
-import { CONDITIONS, digits, GRADES, money, PACKAGES, shortWhen, SOURCES, stageMeta, STAGES, telHref, yearsLabel } from "./format.js";
+import { CONDITIONS, digits, GRADES, money, PACKAGES, sectionName, shortWhen, spokenWhen, SOURCES, stageMeta, STAGES, telHref, yearsLabel } from "./format.js";
 import { clearErrors, fieldError, setBusy, toast } from "./ui.js";
 import { offerConvert, openConvert } from "./convert.js";
 import { openContractUpload } from "./contract-upload.js";
@@ -80,13 +80,6 @@ function draftKey() {
   return "mk-lead-draft-" + id;
 }
 
-const SECTION_LABELS = {
-  finish: "Отделка",
-  eng: "Инженерия",
-  both: "Отделка и инженерия",
-  complex: "Сложная система"
-};
-
 const DIALOG_FIELDS = [
   ["city", "Город"],
   ["works", "Работы"],
@@ -120,21 +113,15 @@ const WORK_LABELS = {
   cctv: "Видеонаблюдение нестандарт"
 };
 
-const SHOWN_ON_CARD = new Set([
-  "id", "name", "phone", "objectType", "source", "createdAt", "stage",
-  "floorArea", "grade", "condition", "packageCode", "estimate", "telegram"
-]);
-
-function sectionLabel(value) {
-  if (value == null) return "";
-  const text = String(value).trim();
-  if (!text) return "";
-  return SECTION_LABELS[text] || text;
+function actorName(value) {
+  const text = String(value || "").trim();
+  if (text === "director") return "Директор";
+  if (text === "owner") return "Владелец";
+  return text;
 }
 
 function dialogText(key, value) {
-  if (key === "section") return sectionLabel(value);
-  if (value == null) return "не спрашивали";
+  if (value == null || value === "") return "не спрашивали";
   if (key === "chase") return value ? "Да" : "Нет";
   if (key === "heightM") return String(value).replace(".", ",");
   if (key === "works" || key === "complexItems") {
@@ -151,29 +138,26 @@ function renderDialog(data) {
   const list = document.getElementById("dialog-fields");
   list.replaceChildren();
   const rows = [];
+  const section = sectionName(data.section);
+  if (section) rows.push(["section", "Раздел"]);
   DIALOG_FIELDS.forEach(function (pair) {
     if (Object.prototype.hasOwnProperty.call(data, pair[0])) rows.push(pair);
   });
-  if (sectionLabel(data.section)) rows.unshift(["section", "Раздел"]);
-  if (data.telegram && Object.prototype.hasOwnProperty.call(data.telegram, "id")) {
-    rows.push(["telegramId", "Идентификатор Telegram"]);
-  }
-  Object.keys(data).forEach(function (key) {
-    if (key === "section" || SHOWN_ON_CARD.has(key) || DIALOG_FIELDS.some(function (pair) { return pair[0] === key; })) return;
-    rows.push([key, key]);
-  });
-  if (data.telegram) {
-    Object.keys(data.telegram).forEach(function (key) {
-      if (key === "id" || key === "firstName" || key === "lastName" || key === "username" || key === "bio" || key === "photo") return;
-      rows.push(["telegram." + key, "Telegram: " + key]);
-    });
-  }
+  if (data.clientId != null && data.clientId !== "") rows.push(["clientId", "Клиент"]);
+  if (data.convertedAt) rows.push(["convertedAt", "Переведён"]);
+  if (data.convertedBy) rows.push(["convertedBy", "Кто перевёл"]);
   rows.forEach(function (pair) {
     const term = document.createElement("dt");
     term.textContent = pair[1];
     const value = document.createElement("dd");
-    if (pair[0] === "telegramId") value.textContent = dialogText("id", data.telegram.id);
-    else if (pair[0].indexOf("telegram.") === 0) value.textContent = dialogText(pair[0], data.telegram[pair[0].slice(9)]);
+    if (pair[0] === "section") value.textContent = section;
+    else if (pair[0] === "clientId") {
+      const link = document.createElement("a");
+      link.href = "client.html?id=" + encodeURIComponent(data.clientId);
+      link.textContent = "Карточка клиента";
+      value.append(link);
+    } else if (pair[0] === "convertedAt") value.textContent = spokenWhen(data.convertedAt) || "—";
+    else if (pair[0] === "convertedBy") value.textContent = actorName(data.convertedBy);
     else value.textContent = dialogText(pair[0], data[pair[0]]);
     list.append(term, value);
   });

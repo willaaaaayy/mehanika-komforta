@@ -90,7 +90,7 @@ function cell(text, label, className) {
 function draw() {
   const list = visible();
   const opened = openedSet();
-  title.textContent = "Заявки · " + all.length;
+  title.textContent = "Заявки · " + list.length;
   rows.replaceChildren();
   empty.hidden = all.length !== 0;
   none.hidden = all.length === 0 || list.length !== 0;
@@ -278,8 +278,8 @@ async function loadPrices() {
     const prices = await response.json();
     if (prices.teaching) {
       box.hidden = false;
-      box.textContent = prices.note ? "Учебный прайс. " + prices.note : "Учебный прайс.";
-      pricesNote.textContent = prices.note || "В файле учебная пометка. Это не прайс компании.";
+      box.textContent = "Учебный прайс. Ставки учебные, в расчёт компании не идут.";
+      pricesNote.textContent = "В файле учебная пометка. Это не прайс компании.";
     } else {
       box.hidden = true;
       pricesNote.textContent = "Прайс компании. Бот считает по нему. Можно заменить файлом PDF или Excel.";

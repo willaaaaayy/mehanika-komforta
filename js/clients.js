@@ -1,5 +1,5 @@
 import { api, bindLogout, requireOwner } from "./api.js";
-import { money } from "./format.js";
+import { money, ruDate } from "./format.js";
 
 const rows = document.getElementById("rows");
 const empty = document.getElementById("empty");
@@ -51,22 +51,43 @@ function cell(text, label) {
   return td;
 }
 
+function moneyCell(client, value) {
+  if (!client.contracts) return "—";
+  return sumText(value);
+}
+
+function emptyCopy() {
+  const searching = Boolean(query.value.trim() || type.value);
+  if (searching) return "Ничего не найдено.";
+  if (status.value === "archived") return "В архиве клиентов нет.";
+  if (status.value === "completed") return "Завершённых клиентов пока нет.";
+  if (status.value === "") return "Клиентов пока нет.";
+  return "Текущих клиентов пока нет.";
+}
+
 function draw() {
   const list = visible();
   title.textContent = "Клиенты · " + list.length;
   rows.replaceChildren();
   empty.hidden = list.length !== 0;
   tableWrap.hidden = list.length === 0;
+  const emptyText = document.getElementById("empty-text");
+  const reset = document.getElementById("reset");
+  if (emptyText) emptyText.textContent = emptyCopy();
+  if (reset) reset.hidden = !(query.value.trim() || type.value);
   list.forEach(function (client) {
     const tr = document.createElement("tr");
     tr.append(cell(client.name || "—", "Клиент"));
     tr.append(cell(client.contracts == null ? "—" : String(client.contracts), "Договоры"));
-    tr.append(cell(sumText(client.amount), "Сумма"));
-    tr.append(cell(sumText(client.paid), "Оплачено"));
-    tr.append(cell(sumText(client.due), "Остаток"));
-    tr.append(cell(sumText(client.overdue), "Просрочено"));
+    tr.append(cell(moneyCell(client, client.amount), "Сумма"));
+    tr.append(cell(moneyCell(client, client.paid), "Оплачено"));
+    tr.append(cell(moneyCell(client, client.due), "Остаток"));
+    tr.append(cell(moneyCell(client, client.overdue), "Просрочено"));
     const next = client.nextPayment;
-    tr.append(cell(next ? sumText(next.amount) + (next.date ? ", " + next.date : "") : "—", "Ближайший платёж"));
+    const nextText = !client.contracts || !next
+      ? "—"
+      : sumText(next.amount) + (next.date ? ", " + (ruDate(next.date) || next.date) : "");
+    tr.append(cell(nextText, "Ближайший платёж"));
     tr.addEventListener("click", function () {
       location.href = "client.html?id=" + client.id;
     });
@@ -105,6 +126,16 @@ async function load() {
     banner.textContent = "Нет сети.";
   }
 }
+
+function resetFilters() {
+  query.value = "";
+  status.value = "current";
+  type.value = "";
+  writeFilters();
+  load();
+}
+
+document.getElementById("reset").addEventListener("click", resetFilters);
 
 ["query", "status", "type"].forEach(function (id) {
   document.getElementById(id).addEventListener("input", function () {

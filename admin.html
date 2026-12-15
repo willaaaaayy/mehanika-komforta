@@ -371,7 +371,7 @@
       }
 
       api("/api/session").then(function (response) {
-        if (response.status === 204) showList();
+        if (response.status === 204) location.replace("leads.html");
         else showDoor();
       });
 
@@ -384,7 +384,7 @@
         }).then(function (response) {
           if (response.status === 204) {
             document.getElementById("password").value = "";
-            showList();
+            location.replace("leads.html");
             return;
           }
           note.textContent = "Пароль не подошёл.";
