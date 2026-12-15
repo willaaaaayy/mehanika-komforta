@@ -39,6 +39,18 @@ class InternalRateEntity {
     @Column(nullable = false)
     private boolean teaching;
 
+    @Column(name = "client_economy", precision = 14, scale = 2)
+    private BigDecimal clientEconomy;
+
+    @Column(name = "client_standard", precision = 14, scale = 2)
+    private BigDecimal clientStandard;
+
+    @Column(name = "client_premium", precision = 14, scale = 2)
+    private BigDecimal clientPremium;
+
+    @Column(name = "client_price_captured", nullable = false)
+    private boolean clientPriceCaptured;
+
     protected InternalRateEntity() {
     }
 
@@ -82,5 +94,29 @@ class InternalRateEntity {
 
     boolean isTeaching() {
         return teaching;
+    }
+
+    boolean isClientPriceCaptured() {
+        return clientPriceCaptured;
+    }
+
+    void captureClientPrices(BigDecimal economy, BigDecimal standard, BigDecimal premium) {
+        this.clientEconomy = economy;
+        this.clientStandard = standard;
+        this.clientPremium = premium;
+        this.clientPriceCaptured = true;
+    }
+
+    BigDecimal clientPrice(String grade) {
+        String wanted = grade == null || grade.isBlank() ? "standard" : grade;
+        BigDecimal chosen = switch (wanted) {
+            case "economy" -> clientEconomy;
+            case "premium" -> clientPremium;
+            default -> clientStandard;
+        };
+        if (chosen == null && !"standard".equals(wanted)) {
+            return clientStandard;
+        }
+        return chosen;
     }
 }

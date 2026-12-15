@@ -12,7 +12,13 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneId;
 
@@ -56,6 +62,36 @@ class InternalRateTest {
                 .andExpect(jsonPath("$.rates[?(@.workId=='screed')].clientPrice", org.hamcrest.Matchers.hasItem(1100)))
                 .andExpect(jsonPath("$.rates[?(@.workId=='screed')].margin", org.hamcrest.Matchers.hasItem(330.0)))
                 .andExpect(jsonPath("$.rates[?(@.workId=='screed')].teaching", org.hamcrest.Matchers.hasItem(true)));
+        mvc.perform(get("/api/internal-rates?grade=economy").session(session))
+                .andExpect(jsonPath("$.rates[?(@.workId=='screed')].clientPrice", org.hamcrest.Matchers.hasItem(800)));
+        Path botPrices = Path.of("/opt/mehanika-bot/prices.json");
+        boolean botPricesExisted = Files.isRegularFile(botPrices);
+        String originalPrices = new String(getClass().getResourceAsStream("/policies/prices.json").readAllBytes(), StandardCharsets.UTF_8);
+        JsonMapper mapper = JsonMapper.builder().build();
+        var changed = mapper.readTree(originalPrices);
+        ObjectNode screedPrices = (ObjectNode) changed.path("works").path("screed").path("prices");
+        screedPrices.put("economy", 7777);
+        screedPrices.put("standard", 9999);
+        mvc.perform(put("/api/prices")
+                        .with(csrf())
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(changed)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.works.screed.prices.standard").value(9999));
+        mvc.perform(get("/api/internal-rates?grade=standard").session(session))
+                .andExpect(jsonPath("$.rates[?(@.workId=='screed')].clientPrice", org.hamcrest.Matchers.hasItem(1100)))
+                .andExpect(jsonPath("$.rates[?(@.workId=='screed')].margin", org.hamcrest.Matchers.hasItem(330.0)));
+        mvc.perform(get("/api/internal-rates?grade=economy").session(session))
+                .andExpect(jsonPath("$.rates[?(@.workId=='screed')].clientPrice", org.hamcrest.Matchers.hasItem(800)));
+        mvc.perform(put("/api/prices")
+                        .with(csrf())
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(originalPrices))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.works.screed.prices.standard").value(1100));
+        org.junit.jupiter.api.Assertions.assertEquals(botPricesExisted, Files.isRegularFile(botPrices));
         String tomorrow = LocalDate.now(ZoneId.of("Europe/Saratov")).plusDays(1).toString();
         mvc.perform(put("/api/internal-rates")
                         .with(csrf())
