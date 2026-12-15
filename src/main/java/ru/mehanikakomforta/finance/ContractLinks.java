@@ -190,7 +190,45 @@ public class ContractLinks implements ApplicationRunner {
         return client.getId();
     }
 
-    private void rememberRules(ContractEntity contract) {
+    @Transactional
+    public Long placeOnClient(ContractEntity contract, Long clientId) {
+        if (contract == null || clientId == null) {
+            return null;
+        }
+        ClientEntity client = clients.findById(clientId).orElse(null);
+        if (client == null) {
+            return null;
+        }
+        contract.confirm();
+        Long objectId = objectFor(client.getId(), contract.getObjectAddress());
+        contract.attach(client.getId(), objectId);
+        contracts.save(contract);
+        works.bindClient(contract.getId(), client.getId());
+        client.remember(contract.getClientInn(), contract.getClientAddress());
+        clients.save(client);
+        java.util.Map<String, String> copied = new java.util.LinkedHashMap<>();
+        copied.put("client.kpp", contract.getClientKpp());
+        copied.put("client.ogrn", contract.getClientOgrn());
+        copied.put("client.signatory", contract.getSignatory());
+        copied.put("object.address", contract.getObjectAddress());
+        cardFields.rememberContract(client.getId(), copied);
+        events.save(new ClientEventEntity(client.getId(), null, Instant.now(), ClientAccess.actor(), "contract", null, contract.getNumber()));
+        return client.getId();
+    }
+
+    public void relink(ContractEntity contract) {
+        if (contract == null || !contract.isConfirmed() || contract.getClientId() == null) {
+            return;
+        }
+        contract.moveObject(objectFor(contract.getClientId(), contract.getObjectAddress()));
+        contracts.save(contract);
+        works.bindClient(contract.getId(), contract.getClientId());
+    }
+
+    void rememberRules(ContractEntity contract) {
+        if (contract.isCorrected()) {
+            return;
+        }
         Path file = Path.of(properties.contractDir(), String.valueOf(contract.getId()));
         if (!Files.isRegularFile(file)) {
             return;

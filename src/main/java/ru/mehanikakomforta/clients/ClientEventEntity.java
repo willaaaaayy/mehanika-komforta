@@ -49,6 +49,10 @@ public class ClientEventEntity {
         return action;
     }
 
+    public Long getLeadId() {
+        return leadId;
+    }
+
     public ClientEventEntity(Long clientId, Long leadId, Instant at, String actor, String action) {
         this(clientId, leadId, at, actor, action, null, null);
     }

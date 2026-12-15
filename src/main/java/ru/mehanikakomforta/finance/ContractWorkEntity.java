@@ -41,10 +41,13 @@ class ContractWorkEntity {
     @Column(name = "source_name", length = 300)
     private String sourceName;
 
+    @Column(length = 500)
+    private String note;
+
     protected ContractWorkEntity() {
     }
 
-    ContractWorkEntity(Long contractId, Long clientId, String title, String unit, BigDecimal quantity, BigDecimal price, BigDecimal cost, String sourceName) {
+    ContractWorkEntity(Long contractId, Long clientId, String title, String unit, BigDecimal quantity, BigDecimal price, BigDecimal cost, String sourceName, String note) {
         this.contractId = contractId;
         this.clientId = clientId;
         this.title = title;
@@ -53,10 +56,19 @@ class ContractWorkEntity {
         this.price = price;
         this.cost = cost;
         this.sourceName = sourceName;
+        this.note = note;
+    }
+
+    Long getId() {
+        return id;
     }
 
     Long getContractId() {
         return contractId;
+    }
+
+    Long getClientId() {
+        return clientId;
     }
 
     String getTitle() {
@@ -81,6 +93,10 @@ class ContractWorkEntity {
 
     String getSourceName() {
         return sourceName;
+    }
+
+    String getNote() {
+        return note;
     }
 
     void client(Long clientId) {

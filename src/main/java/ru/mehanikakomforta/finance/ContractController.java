@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import ru.mehanikakomforta.CrmProperties;
 import ru.mehanikakomforta.clients.ClientAccess;
+import ru.mehanikakomforta.clients.ClientEntity;
+import ru.mehanikakomforta.clients.ClientRepository;
 import ru.mehanikakomforta.leads.ApiError;
 
 import java.io.IOException;
@@ -46,6 +48,7 @@ class ContractController {
     private final ru.mehanikakomforta.leads.LeadRepository leads;
     private final CrmProperties properties;
     private final ContractWorks works;
+    private final ClientRepository clients;
 
     ContractController(
             ContractRepository contracts,
@@ -55,7 +58,8 @@ class ContractController {
             InternalRates rates,
             ru.mehanikakomforta.leads.LeadRepository leads,
             CrmProperties properties,
-            ContractWorks works
+            ContractWorks works,
+            ClientRepository clients
     ) {
         this.contracts = contracts;
         this.schedule = schedule;
@@ -65,10 +69,20 @@ class ContractController {
         this.leads = leads;
         this.properties = properties;
         this.works = works;
+        this.clients = clients;
     }
 
     @GetMapping("/api/contracts/price")
     ResponseEntity<?> priceBook(@RequestParam(defaultValue = "xlsx") String format) throws IOException {
+        if ("json".equals(format)) {
+            if (!ClientAccess.authenticated()) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
+            }
+            if (!ClientAccess.canReadContract()) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
+            }
+            return ResponseEntity.ok(java.util.Map.of("rows", works.catalog()));
+        }
         if (!ClientAccess.signedIn()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
         }
@@ -246,7 +260,9 @@ class ContractController {
         }
         var existing = contracts.findByNumber(read.number());
         if (existing.isPresent()) {
-            if (works.of(existing.get().getId()).isEmpty()) {
+            if (!existing.get().isCorrected()
+                    && !existing.get().isFromWorks()
+                    && works.of(existing.get().getId()).isEmpty()) {
                 works.replace(existing.get().getId(), existing.get().getClientId(), priced(ActBook.pricedWorks(ContractText.documentText(bytes))), originalName);
             }
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
@@ -320,10 +336,158 @@ class ContractController {
         if (contracts.findByNumber(body.number().trim()).isPresent()) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
         }
+        if (body.works() != null) {
+            String worksError = worksProblem(body.works());
+            if (worksError != null) {
+                return ResponseEntity.badRequest().body(new ApiError(worksError));
+            }
+        }
         ContractEntity contract = new ContractEntity(Instant.now(), body.number().trim(), "вручную");
         apply(contract, body, true);
-        links.place(contracts.save(contract), body.clientId(), body.leadId());
-        return ResponseEntity.status(HttpStatus.CREATED).body(draft(contract, null, false));
+        ContractEntity saved = contracts.save(contract);
+        if (body.works() != null) {
+            works.replace(saved.getId(), saved.getClientId(), body.works(), saved.getOriginalName());
+        }
+        saved.corrected();
+        links.place(contracts.save(saved), body.clientId(), body.leadId());
+        return ResponseEntity.status(HttpStatus.CREATED).body(draft(saved, null, false));
+    }
+
+    @PostMapping(value = "/api/contracts/build", consumes = "application/json")
+    ResponseEntity<?> build(@RequestBody(required = false) BuildBody body) throws IOException {
+        if (!ClientAccess.authenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
+        }
+        if (body == null || body.number() == null || body.number().isBlank()) {
+            return ResponseEntity.badRequest().body(new ApiError("number"));
+        }
+        String number = body.number().trim();
+        if (number.length() > 40 || number.chars().anyMatch(ch -> ch < 32 || ch == 127)) {
+            return ResponseEntity.badRequest().body(new ApiError("number"));
+        }
+        if (body.clientId() == null) {
+            return ResponseEntity.badRequest().body(new ApiError("client"));
+        }
+        ClientEntity client = clients.findById(body.clientId()).orElse(null);
+        if (client == null) {
+            return ResponseEntity.badRequest().body(new ApiError("client"));
+        }
+        if (!ClientAccess.canWriteContract(ownerOf(client))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
+        }
+        if (body.date() != null && !body.date().isBlank() && date(body.date()) == null) {
+            return ResponseEntity.badRequest().body(new ApiError("date"));
+        }
+        String subject = blank(body.subject());
+        if (subject != null && subject.length() > 500) {
+            return ResponseEntity.badRequest().body(new ApiError("subject"));
+        }
+        String address = body.object() == null ? null : blank(body.object().address());
+        if (address != null && address.length() > 500) {
+            return ResponseEntity.badRequest().body(new ApiError("address"));
+        }
+        if (contracts.findByNumber(number).isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
+        }
+        ContractWorks.Quote quote = works.quote(body.lines());
+        if (quote.error() != null) {
+            return ResponseEntity.badRequest().body(new ApiError(quote.error()));
+        }
+        ContractEntity contract = new ContractEntity(Instant.now(), number, number + ".docx");
+        contract.fill(number, client.getName(), client.getInn(), address, quote.amount(), false);
+        contract.details(date(body.date()), subject, null, null, null, null, null);
+        contract.attach(client.getId(), null);
+        contract.markFromWorks();
+        contract.replaceSchedule(List.of());
+        ContractEntity saved = contracts.save(contract);
+        works.replace(saved.getId(), client.getId(), quote.lines(), saved.getOriginalName());
+        ContractPapers.write(Path.of(properties.contractDir()), saved.getId(), paper(saved));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new Built(
+                saved.getId(),
+                saved.getNumber(),
+                "draft",
+                new Built.Files("/api/contracts/" + saved.getId() + "/file?format=pdf", "/api/contracts/" + saved.getId() + "/file?format=docx")
+        ));
+    }
+
+    @PostMapping("/api/contracts/{id}/sign")
+    ResponseEntity<?> sign(@PathVariable long id, @RequestBody(required = false) SignBody body) {
+        if (!ClientAccess.authenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
+        }
+        if (body == null || !Boolean.TRUE.equals(body.signed())) {
+            return ResponseEntity.badRequest().body(new ApiError("signed"));
+        }
+        ContractEntity contract = contracts.findById(id).orElse(null);
+        if (contract == null || !contract.isFromWorks()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
+        }
+        ClientEntity client = contract.getClientId() == null ? null : clients.findById(contract.getClientId()).orElse(null);
+        if (client == null) {
+            return ResponseEntity.badRequest().body(new ApiError("client"));
+        }
+        if (!ClientAccess.canWriteContract(ownerOf(client))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
+        }
+        if (contract.isCancelled()) {
+            return ResponseEntity.badRequest().body(new ApiError("contract"));
+        }
+        if (contract.isConfirmed()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("signed"));
+        }
+        if (links.placeOnClient(contract, client.getId()) == null) {
+            return ResponseEntity.badRequest().body(new ApiError("client"));
+        }
+        return ResponseEntity.ok(new Signed(contract.getId(), "confirmed"));
+    }
+
+    @GetMapping("/api/contracts/{id}")
+    ResponseEntity<?> one(@PathVariable long id) {
+        if (!ClientAccess.authenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
+        }
+        ContractEntity contract = contracts.findById(id).orElse(null);
+        if (contract == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
+        }
+        ClientEntity client = contract.getClientId() == null ? null : clients.findById(contract.getClientId()).orElse(null);
+        if (!ClientAccess.canReadThisContract(ownerOf(client))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
+        }
+        return ResponseEntity.ok(draft(contract, null, false));
+    }
+
+    @GetMapping("/api/contracts/{id}/file")
+    ResponseEntity<?> file(@PathVariable long id, @RequestParam(defaultValue = "pdf") String format) throws IOException {
+        if (!ClientAccess.authenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiError("auth"));
+        }
+        if (!"pdf".equals(format) && !"docx".equals(format)) {
+            return ResponseEntity.badRequest().body(new ApiError("format"));
+        }
+        ContractEntity contract = contracts.findById(id).orElse(null);
+        if (contract == null || !contract.isFromWorks()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("id"));
+        }
+        ClientEntity client = contract.getClientId() == null ? null : clients.findById(contract.getClientId()).orElse(null);
+        if (!ClientAccess.canReadThisContract(ownerOf(client))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
+        }
+        Path root = Path.of(properties.contractDir()).toAbsolutePath().normalize();
+        Path stored = root.resolve(id + "." + format).normalize();
+        if (!stored.startsWith(root) || !Files.isRegularFile(stored)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("file"));
+        }
+        String type = "pdf".equals(format)
+                ? "application/pdf"
+                : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(type))
+                .header("Content-Disposition", ContentDisposition.attachment()
+                        .filename("договор-" + contract.getNumber() + "." + format, StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
+                .body(Files.readAllBytes(stored));
     }
 
     @PatchMapping("/api/contracts/{id}")
@@ -343,18 +507,25 @@ class ContractController {
             links.note(contract.getClientId(), contract.getLeadId(), "cancel", was, body.reason().trim());
             return ResponseEntity.ok(draft(contract, null, false));
         }
-        String problem = problem(body);
-        if (problem != null) {
-            return ResponseEntity.badRequest().body(new ApiError(problem));
+        if (contract.isFromWorks()) {
+            return ResponseEntity.badRequest().body(new ApiError("contract"));
         }
-        var other = contracts.findByNumber(body.number().trim());
+        if (body != null && body.date() != null && !body.date().isBlank() && date(body.date()) == null) {
+            return ResponseEntity.badRequest().body(new ApiError("date"));
+        }
+        Prepared prepared = prepare(contract, body);
+        if (prepared.error() != null) {
+            return ResponseEntity.badRequest().body(new ApiError(prepared.error()));
+        }
+        var other = contracts.findByNumber(prepared.body().number().trim());
         if (other.isPresent() && !other.get().getId().equals(id)) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("duplicate"));
         }
-        apply(contract, body, true);
-        if (body.works() != null) {
-            works.replace(contract.getId(), contract.getClientId(), body.works(), contract.getOriginalName());
+        apply(contract, prepared.body(), true);
+        if (prepared.lines() != null) {
+            works.replace(contract.getId(), contract.getClientId(), prepared.lines(), contract.getOriginalName());
         }
+        contract.corrected();
         Long clientId = body.clientId() != null ? body.clientId() : contract.getClientId();
         Long leadId = body.leadId() != null ? body.leadId() : contract.getLeadId();
         links.place(contracts.save(contract), clientId, leadId);
@@ -456,6 +627,72 @@ class ContractController {
         return bytes.length > 4 && bytes[0] == 'P' && bytes[1] == 'K';
     }
 
+    private Prepared prepare(ContractEntity contract, ConfirmBody body) {
+        if (body == null) {
+            return Prepared.bad("number");
+        }
+        List<ContractWorks.Line> lines = body.works();
+        if (body.works() != null) {
+            String worksError = worksProblem(body.works());
+            if (worksError != null) {
+                return Prepared.bad(worksError);
+            }
+        }
+        ConfirmBody prepared = new ConfirmBody(
+                body.number(),
+                body.amount(),
+                body.date(),
+                body.subject(),
+                body.vat(),
+                body.clientId(),
+                body.leadId(),
+                body.client(),
+                body.object(),
+                body.schedule(),
+                lines,
+                body.reason()
+        );
+        String problem = problem(prepared);
+        if (problem != null) {
+            return Prepared.bad(problem);
+        }
+        return Prepared.ok(prepared, lines);
+    }
+
+    private static String worksProblem(List<ContractWorks.Line> lines) {
+        for (ContractWorks.Line line : lines) {
+            if (line == null || line.title() == null || line.title().isBlank()) {
+                continue;
+            }
+            if (line.title().trim().length() > 300) {
+                return "title";
+            }
+            if (line.unit() != null && !line.unit().isBlank() && line.unit().trim().length() > 40) {
+                return "unit";
+            }
+            if (line.quantity() != null && line.quantity().signum() < 0) {
+                return "quantity";
+            }
+            if (line.price() != null && line.price().signum() < 0) {
+                return "price";
+            }
+            if (line.note() != null && line.note().trim().length() > 500) {
+                return "note";
+            }
+        }
+        return null;
+    }
+
+    private record Prepared(String error, ConfirmBody body, List<ContractWorks.Line> lines) {
+        static Prepared bad(String error) {
+            return new Prepared(error, null, null);
+        }
+
+        static Prepared ok(ConfirmBody body, List<ContractWorks.Line> lines) {
+            return new Prepared(null, body, lines);
+        }
+    }
+
     private static void apply(ContractEntity contract, ConfirmBody body, boolean confirmed) {
         contract.fill(
                 body.number().trim(),
@@ -474,11 +711,15 @@ class ContractController {
                 blank(body.client().address()),
                 blank(body.client().signatory())
         );
+        contract.replaceSchedule(scheduleOf(contract, body.schedule()));
+    }
+
+    private static List<ScheduleEntity> scheduleOf(ContractEntity contract, List<ConfirmBody.Row> source) {
         List<ScheduleEntity> rows = new ArrayList<>();
-        List<ConfirmBody.Row> source = body.schedule() == null ? List.of() : body.schedule();
-        for (int i = 0; i < source.size(); i++) {
-            ConfirmBody.Row row = source.get(i);
-            if (row.amount() == null) {
+        List<ConfirmBody.Row> incoming = source == null ? List.of() : source;
+        for (int i = 0; i < incoming.size(); i++) {
+            ConfirmBody.Row row = incoming.get(i);
+            if (row == null || row.amount() == null) {
                 continue;
             }
             String kind = row.kind() == null || row.kind().isBlank() ? "stage" : row.kind();
@@ -495,7 +736,43 @@ class ContractController {
             }
             rows.add(step);
         }
-        contract.replaceSchedule(rows);
+        return rows;
+    }
+
+    private ContractPapers.Paper paper(ContractEntity contract) {
+        List<ContractPapers.Step> steps = new ArrayList<>();
+        for (ScheduleEntity step : contract.getSchedule()) {
+            steps.add(new ContractPapers.Step(
+                    step.getTitle(),
+                    step.getAmount(),
+                    step.getDueOn() == null ? null : step.getDueOn().toString(),
+                    step.getDueBasis(),
+                    step.getDueDays()
+            ));
+        }
+        return new ContractPapers.Paper(
+                contract.getNumber(),
+                contract.getSignedOn() == null ? null : contract.getSignedOn().toString(),
+                contract.getSubject(),
+                contract.getClientName(),
+                contract.getClientInn(),
+                contract.getClientKpp(),
+                contract.getClientOgrn(),
+                contract.getClientAddress(),
+                contract.getSignatory(),
+                contract.getObjectAddress(),
+                contract.getVat(),
+                contract.getAmount(),
+                works.of(contract.getId()),
+                steps
+        );
+    }
+
+    private String ownerOf(ClientEntity client) {
+        if (client == null || client.getSourceLeadId() == null) {
+            return null;
+        }
+        return leads.findById(client.getSourceLeadId()).map(lead -> lead.getConvertedBy()).orElse(null);
     }
 
     private static List<ScheduleEntity> rows(ContractEntity contract, List<ContractText.Row> source) {
@@ -672,6 +949,27 @@ class ContractController {
             return null;
         }
         return value.trim();
+    }
+
+    record BuildBody(
+            Long clientId,
+            String number,
+            String date,
+            String subject,
+            ConfirmBody.Place object,
+            List<ContractWorks.BuildLine> lines
+    ) {
+    }
+
+    record Built(Long id, String number, String status, Files files) {
+        record Files(String pdf, String docx) {
+        }
+    }
+
+    record SignBody(Boolean signed) {
+    }
+
+    record Signed(Long id, String status) {
     }
 
     record ConfirmBody(
