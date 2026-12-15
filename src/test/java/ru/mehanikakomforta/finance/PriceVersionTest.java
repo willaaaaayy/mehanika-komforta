@@ -84,13 +84,9 @@ class PriceVersionTest {
             contract = contracts.save(contract);
             contract.getSchedule().add(new ScheduleEntity(contract, "Оплата", new BigDecimal("1000"), null, "final", 0));
             contracts.save(contract);
-            MvcResult listed = mvc.perform(get("/api/objects/" + objectId + "/price-versions").session(session))
+            mvc.perform(get("/api/objects/" + objectId + "/price-versions").session(session))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$[0].version").value(1))
-                    .andExpect(jsonPath("$[0].amount").value(1000.0))
-                    .andExpect(jsonPath("$[0].approved").value(true))
-                    .andReturn();
-            String firstId = listed.getResponse().getContentAsString().replaceFirst(".*?\"id\":(\\d+).*", "$1");
+                    .andExpect(jsonPath("$.length()").value(0));
             MvcResult second = mvc.perform(post("/api/objects/" + objectId + "/price-versions")
                             .with(csrf())
                             .session(session)
@@ -102,6 +98,10 @@ class PriceVersionTest {
                     .andExpect(jsonPath("$.approved").value(false))
                     .andReturn();
             String secondId = second.getResponse().getContentAsString().replaceFirst(".*?\"id\":(\\d+).*", "$1");
+            MvcResult listed = mvc.perform(get("/api/objects/" + objectId + "/price-versions").session(session))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            String firstId = listed.getResponse().getContentAsString().replaceFirst(".*?\"id\":(\\d+),\"version\":1.*", "$1");
             mvc.perform(get("/api/objects/" + objectId + "/price-versions").session(session))
                     .andExpect(jsonPath("$.length()").value(2))
                     .andExpect(jsonPath("$[1].version").value(1))

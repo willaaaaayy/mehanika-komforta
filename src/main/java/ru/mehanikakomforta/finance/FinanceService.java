@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.WeekFields;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import java.util.Set;
 public class FinanceService {
 
     private static final Set<String> FINISHED = Set.of("done", "warranty", "сдан", "гарантия");
+    private static final ZoneId SARATOV = ZoneId.of("Europe/Saratov");
 
     private final ExpenseRepository expenses;
     private final WorkObjectRepository objects;
@@ -45,6 +47,9 @@ public class FinanceService {
         List<FinanceView.ProfitLine> interestLines = new ArrayList<>();
         List<FinanceView.ExpenseRow> listed = new ArrayList<>();
         for (ExpenseEntity expense : rows) {
+            if (expense.isCancelled()) {
+                continue;
+            }
             BigDecimal cost = costOf(expense);
             if ("personal".equals(expense.getKind())) {
                 personal = add(personal, expense.getAmount());
@@ -80,13 +85,11 @@ public class FinanceService {
                     expense.isConfirmed()
             ));
         }
-        BigDecimal revenue = cash ? revenue(contracts, from, to) : null;
+        BigDecimal revenue = cash ? revenue(contracts, from, to) : actRevenue(contracts, from, to);
         BigDecimal spent = sum(direct, overhead, interest);
         BigDecimal profit = null;
-        if (cash && (revenue != null || spent != null)) {
-            profit = nz(revenue).subtract(nz(spent));
-        } else if (!cash && revenue != null) {
-            profit = revenue.subtract(nz(spent));
+        if (spent != null && (cash || revenue != null)) {
+            profit = nz(revenue).subtract(spent);
         }
         Map<String, BigDecimal> monthRevenue = cash ? monthlyRevenue(contracts, from, to) : Map.of();
         List<FinanceView.Month> months = cash ? months(monthRevenue, monthCosts) : List.of();
@@ -145,6 +148,22 @@ public class FinanceService {
         return total;
     }
 
+    private static BigDecimal actRevenue(List<ContractEntity> contracts, LocalDate from, LocalDate to) {
+        boolean open = from == null && to == null;
+        BigDecimal total = null;
+        for (ContractEntity contract : contracts) {
+            if (!"КС-2".equals(contract.getSubject()) || contract.getAmount() == null) {
+                continue;
+            }
+            LocalDate day = contract.getSignedOn();
+            if (!open && (day == null || !inPeriod(day, from, to))) {
+                continue;
+            }
+            total = add(total, contract.getAmount());
+        }
+        return total;
+    }
+
     private static Map<String, BigDecimal> monthlyRevenue(List<ContractEntity> contracts, LocalDate from, LocalDate to) {
         Map<String, BigDecimal> months = new LinkedHashMap<>();
         for (ContractEntity contract : contracts) {
@@ -167,10 +186,10 @@ public class FinanceService {
         for (String key : keys) {
             BigDecimal in = revenue.get(key);
             BigDecimal out = costs.get(key);
-            if (in == null && out == null) {
+            if (out == null) {
                 continue;
             }
-            months.add(new FinanceView.Month(key, nz(in).subtract(nz(out))));
+            months.add(new FinanceView.Month(key, nz(in).subtract(out)));
         }
         return months;
     }
@@ -248,7 +267,7 @@ public class FinanceService {
         BigDecimal invested = null;
         BigDecimal average = null;
         List<FinanceView.CapitalRow> rows = new ArrayList<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(SARATOV);
         for (WorkObjectEntity site : objects.findAll()) {
             if (objectFilter != null && !objectFilter.isBlank() && !objectFilter.equals(site.getAddress())) {
                 continue;
@@ -346,7 +365,7 @@ public class FinanceService {
     private static List<Movement> movements(WorkObjectEntity site, List<ContractEntity> contracts, List<ExpenseEntity> all) {
         List<Movement> movements = new ArrayList<>();
         for (ExpenseEntity expense : all) {
-            if (!"object".equals(expense.getKind()) || expense.getAmount() == null || expense.getSpentOn() == null) {
+            if (expense.isCancelled() || !"object".equals(expense.getKind()) || expense.getAmount() == null || expense.getSpentOn() == null) {
                 continue;
             }
             if (site.getAddress() != null && site.getAddress().equals(expense.getObjectName())) {

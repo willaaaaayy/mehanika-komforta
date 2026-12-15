@@ -111,7 +111,7 @@ class ClientFieldController {
         if (!ClientAccess.canConvert()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError("role"));
         }
-        if (clients.findById(id).isEmpty() || key == null || key.isBlank() || file == null || file.isEmpty()) {
+        if (clients.findById(id).isEmpty() || key == null || key.isBlank() || file == null || file.isEmpty() || !safeKey(key)) {
             return ResponseEntity.badRequest().body(new ApiError("file"));
         }
         String name = file.getOriginalFilename() == null ? "file" : Path.of(file.getOriginalFilename()).getFileName().toString();
@@ -125,5 +125,9 @@ class ClientFieldController {
     }
 
     record OrderBody(String type, java.util.List<ClientFields.BlockView> blocks, java.util.List<ClientFields.FieldView> fields) {
+    }
+
+    private static boolean safeKey(String key) {
+        return !key.contains("..") && !key.contains("/") && !key.contains("\\") && !Path.of(key).isAbsolute();
     }
 }

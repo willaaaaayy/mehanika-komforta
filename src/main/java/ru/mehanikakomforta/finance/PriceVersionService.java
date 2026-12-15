@@ -43,7 +43,6 @@ public class PriceVersionService {
         if (objects.findById(objectId).isEmpty()) {
             return null;
         }
-        ensureBaseline(objectId);
         return views(objectId);
     }
 
@@ -155,18 +154,19 @@ public class PriceVersionService {
         PriceVersionEntity baseline = versions.save(new PriceVersionEntity(
                 objectId, 1, LocalDate.now(SARATOV), "договор", reason.toString().trim(), amount, true
         ));
-        ContractEntity first = linked.get(0);
-        lines.save(new PriceVersionLineEntity(
-                baseline.getId(),
-                "Договор " + (first.getNumber() == null ? "" : first.getNumber()),
-                null,
-                BigDecimal.ONE,
-                BigDecimal.ONE,
-                BigDecimal.ONE,
-                amount,
-                null,
-                null
-        ));
+        for (ContractEntity contract : linked) {
+            lines.save(new PriceVersionLineEntity(
+                    baseline.getId(),
+                    "Договор " + (contract.getNumber() == null ? "" : contract.getNumber()),
+                    null,
+                    BigDecimal.ONE,
+                    BigDecimal.ONE,
+                    BigDecimal.ONE,
+                    contract.getAmount(),
+                    null,
+                    null
+            ));
+        }
     }
 
     private void apply(Map<String, DraftLine> picture, IncomingLine item, LocalDate day) {
