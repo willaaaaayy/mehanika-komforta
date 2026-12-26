@@ -18,7 +18,7 @@ function sumText(value) {
 }
 
 function showTab(name) {
-  ["overview", "contracts", "payments", "costs", "price"].forEach(function (key) {
+  ["overview", "expenses", "contracts", "payments", "costs", "price"].forEach(function (key) {
     document.getElementById("panel-" + key).hidden = key !== name;
   });
   document.querySelectorAll("#tabs a").forEach(function (link) {
@@ -160,6 +160,115 @@ function render() {
   }
 }
 
+const EXPENSE_CATEGORIES = [
+  ["materials", "Материалы"],
+  ["works", "Работы"],
+  ["labor", "Оплата труда"],
+  ["transport", "Транспорт"],
+  ["rent", "Аренда техники"]
+];
+
+function categoryName(code) {
+  const found = EXPENSE_CATEGORIES.find(function (pair) { return pair[0] === code; });
+  return found ? found[1] : (code || "—");
+}
+
+async function renderExpenses() {
+  const panel = document.getElementById("panel-expenses");
+  panel.replaceChildren();
+  const title = document.createElement("h2");
+  title.textContent = "Траты объекта";
+  panel.append(title);
+  const form = document.createElement("form");
+  form.className = "form-grid";
+  const date = document.createElement("input");
+  date.type = "date";
+  const amount = document.createElement("input");
+  amount.inputMode = "decimal";
+  const category = document.createElement("select");
+  EXPENSE_CATEGORIES.forEach(function (pair) { category.append(new Option(pair[1], pair[0])); });
+  const about = document.createElement("input");
+  about.placeholder = "За что, например комиссия";
+  [["Дата", date], ["Сумма, ₽", amount], ["Категория", category], ["За что", about]].forEach(function (pair) {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const label = document.createElement("label");
+    label.textContent = pair[0];
+    wrap.append(label, pair[1]);
+    form.append(wrap);
+  });
+  const add = document.createElement("button");
+  add.className = "btn btn-primary";
+  add.type = "submit";
+  add.textContent = "Добавить трату";
+  form.append(add);
+  const status = document.createElement("p");
+  status.className = "note";
+  status.hidden = true;
+  panel.append(form, status);
+  const list = document.createElement("div");
+  panel.append(list);
+
+  async function draw() {
+    list.replaceChildren();
+    const response = await api("/api/finance?object=" + encodeURIComponent(object.address || ""));
+    if (!response.ok) {
+      list.textContent = "Траты не открылись.";
+      return;
+    }
+    const body = await response.json();
+    const rows = (body.expenses || []).filter(function (row) {
+      return row.object === object.address;
+    });
+    if (!rows.length) {
+      list.textContent = "По этому объекту трат пока нет.";
+      return;
+    }
+    let total = 0;
+    let known = false;
+    rows.forEach(function (row) {
+      const line = document.createElement("p");
+      line.textContent = (row.date || "—") + " · " + (row.supplier || categoryName(row.category)) + " · " + sumText(row.amount);
+      list.append(line);
+      if (row.amount != null) {
+        total += Number(row.amount);
+        known = true;
+      }
+    });
+    const sum = document.createElement("p");
+    sum.className = "num";
+    sum.textContent = "Себестоимость по тратам: " + (known ? sumText(total) : "—");
+    list.append(sum);
+  }
+
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    status.hidden = true;
+    if (!date.value || !amount.value.trim()) {
+      status.hidden = false;
+      status.textContent = "Укажите дату и сумму.";
+      return;
+    }
+    const body = new FormData();
+    body.append("date", date.value);
+    body.append("amount", amount.value.trim().replace(",", "."));
+    body.append("kind", "object");
+    body.append("category", category.value);
+    body.append("object", object.address || "");
+    body.append("supplier", about.value.trim());
+    const response = await api("/api/expenses", { method: "POST", body: body });
+    if (!response.ok) {
+      status.hidden = false;
+      status.textContent = "Трату записать не удалось.";
+      return;
+    }
+    amount.value = "";
+    about.value = "";
+    await draw();
+  });
+  await draw();
+}
+
 async function loadLeadPhotos() {
   if (!object.leadId || (object.photos && object.photos.length)) return;
   const response = await api("/api/leads/" + object.leadId + "/photos");
@@ -198,6 +307,7 @@ async function load() {
   object = await response.json();
   card.hidden = false;
   render();
+  await renderExpenses();
   await renderPriceVersions(document.getElementById("panel-price"), id);
   await loadLeadPhotos();
   showTab(tab);
