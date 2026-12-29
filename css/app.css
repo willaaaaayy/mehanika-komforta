@@ -1382,6 +1382,46 @@ label.check-line input {
   }
 }
 
+.note-saved {
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.person-card {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.person-field { display: grid; gap: 4px; }
+.person-field span { font-size: 13px; color: var(--text-muted); font-weight: 650; }
+
+.act-row {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.totals { margin: 12px 0 0; }
+.totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.totals dt { color: var(--text-muted); }
+.totals dd { margin: 0; font-weight: 700; }
+
+@media (min-width: 640px) {
+  .person-card { grid-template-columns: 1fr 1fr; }
+  .act-row { grid-template-columns: 8rem 1fr auto; }
+}
+
 @media (forced-colors: active) {
   .btn-primary,
   .status {

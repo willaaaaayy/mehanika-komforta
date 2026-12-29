@@ -18,7 +18,7 @@ function sumText(value) {
 }
 
 function showTab(name) {
-  ["overview", "contracts", "payments", "costs", "price"].forEach(function (key) {
+  ["overview", "expenses", "people", "acts", "totals", "contracts", "payments", "costs", "price"].forEach(function (key) {
     document.getElementById("panel-" + key).hidden = key !== name;
   });
   document.querySelectorAll("#tabs a").forEach(function (link) {
@@ -198,9 +198,266 @@ async function load() {
   object = await response.json();
   card.hidden = false;
   render();
+  await renderCrew();
   await renderPriceVersions(document.getElementById("panel-price"), id);
   await loadLeadPhotos();
   showTab(tab);
+}
+
+function numberOrNull(value) {
+  const text = String(value || "").trim().replace(/\s/g, "").replace(",", ".");
+  if (!text) return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
+}
+
+async function renderCrew() {
+  const response = await api("/api/objects/" + id + "/crew");
+  if (!response.ok) {
+    document.getElementById("panel-expenses").textContent = "Траты не открылись.";
+    return;
+  }
+  const crew = await response.json();
+  renderExpenses(crew.expenses || []);
+  renderPeople(crew.people || []);
+  renderActs(crew.acts || []);
+  renderTotals(crew);
+}
+
+function renderExpenses(rows) {
+  const panel = document.getElementById("panel-expenses");
+  panel.replaceChildren();
+  const title = document.createElement("h2");
+  title.textContent = "Траты";
+  panel.append(title);
+  const list = document.createElement("div");
+  list.className = "notes";
+  rows.forEach(function (row) {
+    const line = document.createElement("p");
+    line.className = "note-saved";
+    line.textContent = (row.date || "—") + " · " + (row.title || "Трата") + " · " + sumText(row.amount);
+    list.append(line);
+  });
+  panel.append(list);
+  const form = document.createElement("form");
+  form.className = "form-grid";
+  const date = document.createElement("input");
+  date.type = "date";
+  const about = document.createElement("input");
+  about.placeholder = "Трата";
+  const amount = document.createElement("input");
+  amount.inputMode = "decimal";
+  amount.placeholder = "0";
+  [["Дата", date], ["Трата", about], ["Сумма, ₽", amount]].forEach(function (pair) {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const label = document.createElement("label");
+    label.textContent = pair[0];
+    wrap.append(label, pair[1]);
+    form.append(wrap);
+  });
+  const add = document.createElement("button");
+  add.className = "btn btn-primary";
+  add.type = "submit";
+  add.textContent = "Добавить трату";
+  form.append(add);
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    if (!date.value || numberOrNull(amount.value) == null) {
+      banner.hidden = false;
+      banner.textContent = "У траты должны быть дата и сумма числом.";
+      return;
+    }
+    const body = new FormData();
+    body.append("date", date.value);
+    body.append("amount", String(numberOrNull(amount.value)));
+    body.append("kind", "object");
+    body.append("category", "materials");
+    body.append("object", object.address || "");
+    body.append("supplier", about.value.trim());
+    const saved = await api("/api/expenses", { method: "POST", body: body });
+    if (!saved.ok) {
+      banner.hidden = false;
+      banner.textContent = "Трату записать не удалось.";
+      return;
+    }
+    banner.hidden = true;
+    await renderCrew();
+    showTab("expenses");
+  });
+  panel.append(form);
+}
+
+function personField(labelText, control) {
+  const wrap = document.createElement("label");
+  wrap.className = "person-field";
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+  wrap.append(caption, control);
+  return wrap;
+}
+
+function renderPeople(rows) {
+  const panel = document.getElementById("panel-people");
+  panel.replaceChildren();
+  const title = document.createElement("h2");
+  title.textContent = "Сотрудники";
+  const box = document.createElement("div");
+  box.id = "people";
+  function addRow(item) {
+    const line = document.createElement("div");
+    line.className = "person-card";
+    const name = document.createElement("input");
+    name.value = item && item.name ? item.name : "";
+    name.setAttribute("aria-label", "Имя сотрудника");
+    const work = document.createElement("input");
+    work.value = item && item.work ? item.work : "";
+    work.setAttribute("aria-label", "Вид работ");
+    const advance = document.createElement("input");
+    advance.inputMode = "decimal";
+    advance.value = item && item.advance != null ? String(item.advance) : "";
+    advance.setAttribute("aria-label", "Аванс");
+    const finalPay = document.createElement("input");
+    finalPay.inputMode = "decimal";
+    finalPay.value = item && item.finalPay != null ? String(item.finalPay) : "";
+    finalPay.setAttribute("aria-label", "Окончательный расчёт");
+    const status = document.createElement("select");
+    status.setAttribute("aria-label", "Статус расчёта");
+    status.append(new Option("Не закрыт", "open"));
+    status.append(new Option("Закрыт", "closed"));
+    status.value = item && item.closed ? "closed" : "open";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn";
+    remove.textContent = "Убрать";
+    remove.addEventListener("click", function () { line.remove(); });
+    line.append(
+      personField("Имя", name),
+      personField("Вид работ", work),
+      personField("Аванс", advance),
+      personField("Окончательный расчёт", finalPay),
+      personField("Расчёт", status),
+      remove
+    );
+    box.append(line);
+  }
+  rows.forEach(addRow);
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "btn";
+  add.textContent = "Добавить сотрудника";
+  add.addEventListener("click", function () { addRow(null); });
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn btn-primary";
+  save.textContent = "Сохранить сотрудников";
+  save.addEventListener("click", async function () {
+    const people = [...box.querySelectorAll(".person-card")].map(function (line) {
+      return {
+        name: line.querySelector('[aria-label="Имя сотрудника"]').value.trim(),
+        work: line.querySelector('[aria-label="Вид работ"]').value.trim(),
+        advance: numberOrNull(line.querySelector('[aria-label="Аванс"]').value),
+        finalPay: numberOrNull(line.querySelector('[aria-label="Окончательный расчёт"]').value),
+        closed: line.querySelector('[aria-label="Статус расчёта"]').value === "closed"
+      };
+    });
+    const response = await api("/api/objects/" + id + "/people", {
+      method: "PUT",
+      body: JSON.stringify({ people: people })
+    });
+    banner.hidden = false;
+    banner.textContent = response.ok ? "Сотрудники сохранены." : "Сотрудников сохранить не удалось.";
+    if (response.ok) {
+      await renderCrew();
+      showTab("people");
+    }
+  });
+  panel.append(title, box, add, save);
+}
+
+function renderActs(rows) {
+  const panel = document.getElementById("panel-acts");
+  panel.replaceChildren();
+  const title = document.createElement("h2");
+  title.textContent = "Акты";
+  const box = document.createElement("div");
+  box.id = "acts";
+  function addRow(item) {
+    const line = document.createElement("div");
+    line.className = "line act-row";
+    const sum = document.createElement("input");
+    sum.inputMode = "decimal";
+    sum.placeholder = "Сумма акта";
+    sum.value = item && item.sum != null ? String(item.sum) : "";
+    sum.setAttribute("aria-label", "Сумма акта");
+    const file = document.createElement("input");
+    file.placeholder = "Файл акта";
+    file.value = item && item.file ? item.file : "";
+    file.setAttribute("aria-label", "Файл акта");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn";
+    remove.textContent = "Убрать";
+    remove.addEventListener("click", function () { line.remove(); });
+    line.append(sum, file, remove);
+    box.append(line);
+  }
+  rows.forEach(addRow);
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "btn";
+  add.textContent = "Добавить акт";
+  add.addEventListener("click", function () { addRow(null); });
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "Сумму акта впишите сами.";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn btn-primary";
+  save.textContent = "Сохранить акты";
+  save.addEventListener("click", async function () {
+    const acts = [...box.querySelectorAll(".act-row")].map(function (line) {
+      return {
+        sum: numberOrNull(line.querySelector('[aria-label="Сумма акта"]').value),
+        file: line.querySelector('[aria-label="Файл акта"]').value.trim()
+      };
+    });
+    const response = await api("/api/objects/" + id + "/acts", {
+      method: "PUT",
+      body: JSON.stringify({ acts: acts })
+    });
+    banner.hidden = false;
+    banner.textContent = response.ok ? "Акты сохранены." : "Акты сохранить не удалось.";
+    if (response.ok) {
+      await renderCrew();
+      showTab("acts");
+    }
+  });
+  panel.append(title, box, add, note, save);
+}
+
+function renderTotals(crew) {
+  const panel = document.getElementById("panel-totals");
+  panel.replaceChildren();
+  const title = document.createElement("h2");
+  title.textContent = "Итог";
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = crew.actsSum == null
+    ? "Прибыль появится, когда будет сумма акта."
+    : "Прибыль = сумма актов − себестоимость.";
+  const list = document.createElement("dl");
+  list.className = "totals";
+  [["Себестоимость", crew.cost], ["Сумма актов", crew.actsSum], ["Прибыль", crew.profit]].forEach(function (pair) {
+    const row = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = pair[0];
+    const dd = document.createElement("dd");
+    dd.textContent = sumText(pair[1]);
+    row.append(dt, dd);
+    list.append(row);
+  });
+  panel.append(title, note, list);
 }
 
 const access = await requireOwner();
