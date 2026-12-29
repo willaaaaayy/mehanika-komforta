@@ -24,4 +24,7 @@ interface ContractRepository extends JpaRepository<ContractEntity, Long> {
 
     @Query("select count(c) from ContractEntity c where c.clientId = :clientId and c.confirmed = true and c.cancelled = false")
     long countByClientIdAndConfirmedTrue(@Param("clientId") Long clientId);
+
+    @Query("select c from ContractEntity c where c.clientId = :clientId")
+    List<ContractEntity> findByClientId(@Param("clientId") Long clientId);
 }

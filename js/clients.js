@@ -88,6 +88,29 @@ function draw() {
       ? "—"
       : sumText(next.amount) + (next.date ? ", " + (ruDate(next.date) || next.date) : "");
     tr.append(cell(nextText, "Ближайший платёж"));
+    const actions = document.createElement("td");
+    actions.dataset.label = "Действия";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-text";
+    remove.textContent = "Удалить";
+    remove.addEventListener("click", async function (event) {
+      event.stopPropagation();
+      if (!confirm("Удалить клиента «" + (client.name || "") + "» вместе с его объектами и договорами?")) return;
+      const response = await api("/api/clients/" + client.id, { method: "DELETE" });
+      if (response.status === 401) {
+        location.replace("login.html");
+        return;
+      }
+      if (!response.ok) {
+        banner.hidden = false;
+        banner.textContent = "Клиента удалить не удалось.";
+        return;
+      }
+      await load();
+    });
+    actions.append(remove);
+    tr.append(actions);
     tr.addEventListener("click", function () {
       location.href = "client.html?id=" + client.id;
     });
