@@ -9,4 +9,6 @@ public interface LeadRepository extends JpaRepository<LeadEntity, Long> {
     List<LeadEntity> findAllByOrderByCreatedAtDesc();
 
     long countByClientId(Long clientId);
+
+    List<LeadEntity> findByClientId(Long clientId);
 }

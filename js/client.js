@@ -480,6 +480,18 @@ document.getElementById("unconvert").addEventListener("click", async function ()
     : "Вернуть заявку нельзя.";
 });
 
+document.getElementById("delete-client").addEventListener("click", async function () {
+  if (!client) return;
+  if (!confirm("Удалить клиента «" + (client.name || "") + "» вместе с его объектами и договорами?")) return;
+  const response = await api("/api/clients/" + id, { method: "DELETE" });
+  if (response.ok) {
+    location.href = "clients.html";
+    return;
+  }
+  banner.hidden = false;
+  banner.textContent = "Клиента удалить не удалось.";
+});
+
 document.getElementById("archive").addEventListener("click", async function () {
   const response = await api("/api/clients/" + id, {
     method: "PATCH",
